@@ -1,0 +1,882 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6d28b35..cb10579 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -46,7 +46,7 @@ target_sources(
+ target_include_directories(obs-browser PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/deps")
+ 
+ target_compile_features(obs-browser PRIVATE cxx_std_20)
+-target_link_libraries(obs-browser PRIVATE OBS::libobs OBS::frontend-api OBS::websocket-api nlohmann_json::nlohmann_json)
++target_link_libraries(obs-browser PRIVATE OBS::libobs nlohmann_json::nlohmann_json)
+ 
+ if(OS_WINDOWS)
+   include(cmake/os-windows.cmake)
+diff --git a/browser-client.cpp b/browser-client.cpp
+index de4587e..c7ab3fd 100644
+--- a/browser-client.cpp
++++ b/browser-client.cpp
+@@ -20,12 +20,8 @@
+ #include "obs-browser-source.hpp"
+ #include "base64/base64.hpp"
+ #include <nlohmann/json.hpp>
+-#include <obs-frontend-api.h>
+ #include <obs.hpp>
+ #include <util/platform.h>
+-#include <QApplication>
+-#include <QThread>
+-#include <QToolTip>
+ #if defined(__APPLE__) && CHROME_VERSION_BUILD > 4430
+ #include <IOSurface/IOSurface.h>
+ #endif
+@@ -56,7 +52,48 @@ CefRefPtr<CefDisplayHandler> BrowserClient::GetDisplayHandler()
+ 	return this;
+ }
+ 
++CefRefPtr<CefDialogHandler> BrowserClient::GetDialogHandler()
++{
++	return this;
++}
++
++CefRefPtr<CefJSDialogHandler> BrowserClient::GetJSDialogHandler()
++{
++	return this;
++}
++
++bool BrowserClient::OnFileDialog(CefRefPtr<CefBrowser>, FileDialogMode, const CefString &, const CefString &,
++				 const std::vector<CefString> &, const std::vector<CefString> &,
++				 const std::vector<CefString> &, CefRefPtr<CefFileDialogCallback> callback)
++{
++	callback->Cancel();
++	return true;
++}
++
++bool BrowserClient::OnJSDialog(CefRefPtr<CefBrowser>, const CefString &, JSDialogType, const CefString &,
++			       const CefString &, CefRefPtr<CefJSDialogCallback>, bool &suppress_message)
++{
++	suppress_message = true;
++	return false;
++}
++
++bool BrowserClient::OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString &, bool,
++					 CefRefPtr<CefJSDialogCallback> callback)
++{
++	// A page cannot delay changing scenes, refreshing, or retiring the engine.
++	callback->Continue(true, CefString());
++	return true;
++}
++
+ #if CHROME_VERSION_BUILD >= 6533
++bool BrowserClient::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString &,
++						    uint32_t, CefRefPtr<CefMediaAccessCallback> callback)
++{
++	// This callback is separate from OnShowPermissionPrompt.
++	callback->Cancel();
++	return true;
++}
++
+ CefRefPtr<CefPermissionHandler> BrowserClient::GetPermissionHandler()
+ {
+ 	return this;
+@@ -159,130 +196,9 @@ bool BrowserClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
+ 		return false;
+ 	}
+ 
+-	// Fall-through switch, so that higher levels also have lower-level rights
+-	switch (webpage_control_level) {
+-	case ControlLevel::All:
+-		if (name == "startRecording") {
+-			obs_frontend_recording_start();
+-		} else if (name == "stopRecording") {
+-			obs_frontend_recording_stop();
+-		} else if (name == "startStreaming") {
+-			obs_frontend_streaming_start();
+-		} else if (name == "stopStreaming") {
+-			obs_frontend_streaming_stop();
+-		} else if (name == "pauseRecording") {
+-			obs_frontend_recording_pause(true);
+-		} else if (name == "unpauseRecording") {
+-			obs_frontend_recording_pause(false);
+-		} else if (name == "startVirtualcam") {
+-			obs_frontend_start_virtualcam();
+-		} else if (name == "stopVirtualcam") {
+-			obs_frontend_stop_virtualcam();
+-		}
+-		[[fallthrough]];
+-	case ControlLevel::Advanced:
+-		if (name == "startReplayBuffer") {
+-			obs_frontend_replay_buffer_start();
+-		} else if (name == "stopReplayBuffer") {
+-			obs_frontend_replay_buffer_stop();
+-		} else if (name == "setCurrentScene") {
+-			const std::string scene_name = input_args->GetString(1).ToString();
+-			OBSSourceAutoRelease source = obs_get_source_by_name(scene_name.c_str());
+-			if (!source) {
+-				blog(LOG_WARNING,
+-				     "Browser source '%s' tried to switch to scene '%s' which doesn't exist",
+-				     obs_source_get_name(bs->source), scene_name.c_str());
+-			} else if (!obs_source_is_scene(source)) {
+-				blog(LOG_WARNING, "Browser source '%s' tried to switch to '%s' which isn't a scene",
+-				     obs_source_get_name(bs->source), scene_name.c_str());
+-			} else {
+-				obs_frontend_set_current_scene(source);
+-			}
+-		} else if (name == "setCurrentTransition") {
+-			const std::string transition_name = input_args->GetString(1).ToString();
+-			obs_frontend_source_list transitions = {};
+-			obs_frontend_get_transitions(&transitions);
+-
+-			OBSSourceAutoRelease transition;
+-			for (size_t i = 0; i < transitions.sources.num; i++) {
+-				obs_source_t *source = transitions.sources.array[i];
+-				if (obs_source_get_name(source) == transition_name) {
+-					transition = obs_source_get_ref(source);
+-					break;
+-				}
+-			}
+-
+-			obs_frontend_source_list_free(&transitions);
+-
+-			if (transition) {
+-				obs_frontend_set_current_transition(transition);
+-			} else {
+-				blog(LOG_WARNING,
+-				     "Browser source '%s' tried to change the current transition to '%s' which doesn't exist",
+-				     obs_source_get_name(bs->source), transition_name.c_str());
+-			}
+-		}
+-		[[fallthrough]];
+-	case ControlLevel::Basic:
+-		if (name == "saveReplayBuffer") {
+-			obs_frontend_replay_buffer_save();
+-		}
+-		[[fallthrough]];
+-	case ControlLevel::ReadUser:
+-		if (name == "getScenes") {
+-			struct obs_frontend_source_list list = {};
+-			obs_frontend_get_scenes(&list);
+-			std::vector<nlohmann::json> scenes_vector;
+-			for (size_t i = 0; i < list.sources.num; i++) {
+-				obs_source_t *source = list.sources.array[i];
+-				scenes_vector.push_back(obs_source_get_name(source));
+-			}
+-			json = scenes_vector;
+-			obs_frontend_source_list_free(&list);
+-		} else if (name == "getCurrentScene") {
+-			OBSSourceAutoRelease current_scene = obs_frontend_get_current_scene();
+-
+-			if (!current_scene) {
+-				return false;
+-			}
+-
+-			const char *name = obs_source_get_name(current_scene);
+-			if (!name) {
+-				return false;
+-			}
+-
+-			json = {{"name", name},
+-				{"width", obs_source_get_width(current_scene)},
+-				{"height", obs_source_get_height(current_scene)}};
+-		} else if (name == "getTransitions") {
+-			struct obs_frontend_source_list list = {};
+-			obs_frontend_get_transitions(&list);
+-			std::vector<nlohmann::json> transitions_vector;
+-			for (size_t i = 0; i < list.sources.num; i++) {
+-				obs_source_t *source = list.sources.array[i];
+-				transitions_vector.push_back(obs_source_get_name(source));
+-			}
+-			json = transitions_vector;
+-			obs_frontend_source_list_free(&list);
+-		} else if (name == "getCurrentTransition") {
+-			OBSSourceAutoRelease source = obs_frontend_get_current_transition();
+-			json = obs_source_get_name(source);
+-		}
+-		[[fallthrough]];
+-	case ControlLevel::ReadObs:
+-		if (name == "getStatus") {
+-			json = {{"recording", obs_frontend_recording_active()},
+-				{"streaming", obs_frontend_streaming_active()},
+-				{"recordingPaused", obs_frontend_recording_paused()},
+-				{"replaybuffer", obs_frontend_replay_buffer_active()},
+-				{"virtualcam", obs_frontend_virtualcam_active()}};
+-		}
+-		[[fallthrough]];
+-	case ControlLevel::None:
+-		if (name == "getControlLevel") {
+-			json = (int)webpage_control_level;
+-		}
+-	}
++	// This offscreen surface never grants pages access to engine controls.
++	if (name == "getControlLevel")
++		json = (int)ControlLevel::None;
+ 
+ 	CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("executeCallback");
+ 
+@@ -307,9 +223,8 @@ void BrowserClient::GetViewRect(CefRefPtr<CefBrowser>, CefRect &rect)
+ 
+ bool BrowserClient::OnTooltip(CefRefPtr<CefBrowser>, CefString &text)
+ {
+-	std::string str_text = text;
+-	QMetaObject::invokeMethod(QCoreApplication::instance()->thread(),
+-				  [str_text]() { QToolTip::showText(QCursor::pos(), str_text.c_str()); });
++	// Browser sources render off-screen. Never display page tooltips on the desktop.
++	(void)text;
+ 	return true;
+ }
+ 
+@@ -319,12 +234,10 @@ bool BrowserClient::OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, cons
+ 					   uint32_t requested_permissions,
+ 					   CefRefPtr<CefPermissionPromptCallback> callback)
+ {
+-	// Implicitly allow Localhost access to retain previous behavior for now
+-	if ((requested_permissions & CEF_PERMISSION_TYPE_LOOPBACK_NETWORK) != 0) {
+-		callback->Continue(CEF_PERMISSION_RESULT_ACCEPT);
+-		return true;
+-	}
+-	return false;
++	// A page must not request device permissions for the capture process.
++	(void)requested_permissions;
++	callback->Continue(CEF_PERMISSION_RESULT_DENY);
++	return true;
+ }
+ #endif
+ 
+@@ -685,31 +598,9 @@ void BrowserClient::OnLoadError(CefRefPtr<CefBrowser>, [[maybe_unused]] CefRefPt
+ #endif
+ }
+ 
+-bool BrowserClient::OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t level, const CefString &message,
+-				     const CefString &source, int line)
+-{
+-	int errorLevel = LOG_INFO;
+-	const char *code = "Info";
+-	switch (level) {
+-	case LOGSEVERITY_ERROR:
+-		errorLevel = LOG_WARNING;
+-		code = "Error";
+-		break;
+-	case LOGSEVERITY_FATAL:
+-		errorLevel = LOG_ERROR;
+-		code = "Fatal";
+-		break;
+-	default:
+-		return false;
+-	}
+-
+-	const char *sourceName = "<unknown>";
+-
+-	if (bs && bs->source) {
+-		sourceName = obs_source_get_name(bs->source);
+-	}
+-
+-	blog(errorLevel, "[obs-browser: '%s'] %s: %s (%s:%d)", sourceName, code, message.ToString().c_str(),
+-	     source.ToString().c_str(), line);
+-	return false;
++bool BrowserClient::OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString &,
++				     const CefString &, int)
++{
++	// Page messages and widget URLs can contain private subscription data.
++	return true;
+ }
+diff --git a/browser-client.hpp b/browser-client.hpp
+index 5046b82..6a1d4ce 100644
+--- a/browser-client.hpp
++++ b/browser-client.hpp
+@@ -18,6 +18,7 @@
+ 
+ #pragma once
+ 
++#include <atomic>
+ #include <graphics/graphics.h>
+ #include <util/threading.h>
+ #include "cef-headers.hpp"
+@@ -27,6 +28,8 @@ struct BrowserSource;
+ 
+ class BrowserClient : public CefClient,
+ 		      public CefDisplayHandler,
++		      public CefDialogHandler,
++		      public CefJSDialogHandler,
+ #if CHROME_VERSION_BUILD >= 6533
+ 		      public CefPermissionHandler,
+ #endif
+@@ -38,6 +41,8 @@ class BrowserClient : public CefClient,
+ 		      public CefAudioHandler,
+ 		      public CefLoadHandler {
+ 
++	inline static std::atomic_size_t open_browsers{0};
++
+ 	bool sharing_available = false;
+ 	bool reroute_audio = true;
+ 	ControlLevel webpage_control_level = DEFAULT_CONTROL_LEVEL;
+@@ -69,6 +74,8 @@ public:
+ 	virtual CefRefPtr<CefLoadHandler> GetLoadHandler() override;
+ 	virtual CefRefPtr<CefRenderHandler> GetRenderHandler() override;
+ 	virtual CefRefPtr<CefDisplayHandler> GetDisplayHandler() override;
++	virtual CefRefPtr<CefDialogHandler> GetDialogHandler() override;
++	virtual CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override;
+ #if CHROME_VERSION_BUILD >= 6533
+ 	virtual CefRefPtr<CefPermissionHandler> GetPermissionHandler() override;
+ #endif
+@@ -86,14 +93,28 @@ public:
+ 				      const CefString &source, int line) override;
+ 	virtual bool OnTooltip(CefRefPtr<CefBrowser> browser, CefString &text) override;
+ 
++	/* Offscreen pages have no interactive dialogs. */
++	bool OnFileDialog(CefRefPtr<CefBrowser>, FileDialogMode, const CefString &, const CefString &,
++			  const std::vector<CefString> &, const std::vector<CefString> &, const std::vector<CefString> &,
++			  CefRefPtr<CefFileDialogCallback> callback) override;
++	bool OnJSDialog(CefRefPtr<CefBrowser>, const CefString &, JSDialogType, const CefString &, const CefString &,
++			CefRefPtr<CefJSDialogCallback>, bool &suppress_message) override;
++	bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString &, bool,
++				  CefRefPtr<CefJSDialogCallback> callback) override;
++
+ 	/* CefPermissionHandler */
+ #if CHROME_VERSION_BUILD >= 6533
++	bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString &, uint32_t,
++					    CefRefPtr<CefMediaAccessCallback> callback) override;
+ 	virtual bool OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+ 					    const CefString &requesting_origin, uint32_t requested_permissions,
+ 					    CefRefPtr<CefPermissionPromptCallback> callback) override;
+ #endif
+ 
+ 	/* CefLifeSpanHandler */
++	static bool HasOpenBrowsers() { return open_browsers.load() != 0; }
++	void OnAfterCreated(CefRefPtr<CefBrowser>) override { ++open_browsers; }
++	void OnBeforeClose(CefRefPtr<CefBrowser>) override { --open_browsers; }
+ 	virtual bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+ #if CHROME_VERSION_BUILD >= 6834
+ 				   int popup_id,
+diff --git a/cmake/os-macos.cmake b/cmake/os-macos.cmake
+index 1c0677e..5e2885b 100644
+--- a/cmake/os-macos.cmake
++++ b/cmake/os-macos.cmake
+@@ -1,16 +1,14 @@
+-find_package(Qt6 REQUIRED Widgets)
+-
+-target_compile_definitions(obs-browser PRIVATE ENABLE_BROWSER_SHARED_TEXTURE ENABLE_BROWSER_QT_LOOP)
++target_compile_definitions(obs-browser PRIVATE ENABLE_BROWSER_SHARED_TEXTURE)
+ 
+ if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 14.0.3)
+   target_compile_options(obs-browser PRIVATE -Wno-error=unqualified-std-cast-call)
+ endif()
+ 
+-target_link_libraries(obs-browser PRIVATE Qt::Widgets CEF::Wrapper "$<LINK_LIBRARY:FRAMEWORK,CoreFoundation.framework>"
++target_link_libraries(obs-browser PRIVATE CEF::Wrapper "$<LINK_LIBRARY:FRAMEWORK,CoreFoundation.framework>"
+                                           "$<LINK_LIBRARY:FRAMEWORK,AppKit.framework>")
+ 
+ set(helper_basename browser-helper)
+-set(helper_output_name "OBS Helper")
++set(helper_output_name "Stream3Engine Helper")
+ set(helper_suffixes "::" " (GPU):_gpu:.gpu" " (Plugin):_plugin:.plugin" " (Renderer):_renderer:.renderer")
+ 
+ foreach(helper IN LISTS helper_suffixes)
+@@ -52,7 +50,7 @@ foreach(helper IN LISTS helper_suffixes)
+       OUTPUT_NAME "${target_output_name}"
+       FOLDER plugins/obs-browser/Helpers
+       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/Helper.plist.in"
+-      XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.obsproject.obs-studio.helper${helper_plist}
++      XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER app.stream3.engine.helper${helper_plist}
+       XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION ${OBS_BUILD_NUMBER}
+       XCODE_ATTRIBUTE_MARKETING_VERSION ${OBS_VERSION_CANONICAL}
+       XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE YES
+@@ -65,9 +63,3 @@ foreach(helper IN LISTS helper_suffixes)
+ endforeach()
+ 
+ target_sources(obs-browser PRIVATE deps/ip-string-posix.cpp)
+-
+-set_target_properties(
+-  obs-browser
+-  PROPERTIES AUTOMOC ON
+-             AUTOUIC ON
+-             AUTORCC ON)
+diff --git a/obs-browser-plugin.cpp b/obs-browser-plugin.cpp
+index 3c6f163..f084504 100644
+--- a/obs-browser-plugin.cpp
++++ b/obs-browser-plugin.cpp
+@@ -16,7 +16,6 @@
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  ******************************************************************************/
+ 
+-#include <obs-frontend-api.h>
+ #include <util/threading.h>
+ #include <util/platform.h>
+ #include <util/util.hpp>
+@@ -28,9 +27,9 @@
+ #include <thread>
+ #include <mutex>
+ #include <nlohmann/json.hpp>
+-#include <obs-websocket-api.h>
+ 
+ #include "obs-browser-source.hpp"
++#include "browser-client.hpp"
+ #include "browser-scheme.hpp"
+ #include "browser-app.hpp"
+ #include "browser-version.h"
+@@ -50,13 +49,14 @@
+ #include <obs-nix-platform.h>
+ #endif
+ 
+-#ifdef ENABLE_BROWSER_QT_LOOP
+-#include <QApplication>
+-#include <QThread>
++#ifdef __APPLE__
++#include <mach-o/dyld.h>
++#include <vector>
+ #endif
+ 
+ #if !defined(_WIN32) && !defined(__APPLE__)
+ #include "drm-format.hpp"
++#include <unistd.h>
+ #endif
+ 
+ OBS_DECLARE_MODULE()
+@@ -68,7 +68,11 @@ MODULE_EXPORT const char *obs_module_description(void)
+ 
+ using namespace std;
+ 
++#ifndef __APPLE__
+ static thread manager_thread;
++static mutex manager_start;
++static bool manager_stopping = false;
++#endif
+ static bool manager_initialized = false;
+ os_event_t *cef_started_event = nullptr;
+ 
+@@ -136,7 +140,7 @@ overflow: hidden; \
+ 
+ static void browser_source_get_defaults(obs_data_t *settings)
+ {
+-	obs_data_set_default_string(settings, "url", "https://obsproject.com/browser-source");
++	obs_data_set_default_string(settings, "url", "about:blank");
+ 	obs_data_set_default_int(settings, "width", 800);
+ 	obs_data_set_default_int(settings, "height", 600);
+ 	obs_data_set_default_int(settings, "fps", 30);
+@@ -302,6 +306,19 @@ static void BrowserInit(void)
+ 	os_mkdir(conf_path);
+ 
+ 	CefSettings settings;
++#ifdef __APPLE__
++	// The production engine lives inside the retained desktop bundle.
++	// CEF otherwise resolves resources relative to the outer Electron app.
++	uint32_t size = 0;
++	_NSGetExecutablePath(nullptr, &size);
++	std::vector<char> executable(size);
++	if (_NSGetExecutablePath(executable.data(), &size) != 0)
++		return;
++	const auto bundle = std::filesystem::canonical(executable.data()).parent_path().parent_path().parent_path();
++	CefString(&settings.main_bundle_path) = bundle.string();
++	CefString(&settings.framework_dir_path) =
++		(bundle / "Contents/Frameworks/Chromium Embedded Framework.framework").string();
++#endif
+ 	settings.log_severity = LOGSEVERITY_FATAL;
+ 	BPtr<char> log_path = obs_module_config_path("debug.log");
+ 	BPtr<char> log_path_abs = os_get_abs_path_ptr(log_path.Get());
+@@ -328,7 +345,7 @@ static void BrowserInit(void)
+ 
+ 	CefString(&settings.user_agent_product) = prod_ver.str();
+ 
+-#ifdef ENABLE_BROWSER_QT_LOOP
++#ifdef __APPLE__
+ 	settings.external_message_pump = true;
+ 	settings.multi_threaded_message_loop = false;
+ #endif
+@@ -410,28 +427,57 @@ static void BrowserInit(void)
+ 	}
+ 
+ 	// Register custom scheme handler for local browser sources
+-	CefRegisterSchemeHandlerFactory("http", "absolute", new BrowserSchemeHandlerFactory());
++	// stream3 never serves local files to a browser source.
+ 
+ 	os_event_signal(cef_started_event);
+ }
+ 
++static void DrainBrowsers()
++{
++	// BrowserSource::Destroy queues deletion on TID_UI. The barrier accounts
++	// for queued work, OnBeforeClose for the asynchronous CloseBrowser calls.
++	// Keep the barrier alive even if a stalled renderer exceeds the deadline.
++	static atomic_bool barrier{false};
++	barrier = false;
++	if (!QueueCEFTask([] { barrier = true; })) {
++		blog(LOG_WARNING, "[obs-browser]: Could not post the browser shutdown barrier");
++		return;
++	}
++	const auto deadline = os_gettime_ns() + 2000000000ULL;
++	while (!barrier.load() || BrowserClient::HasOpenBrowsers()) {
++#ifdef __APPLE__
++		CefDoMessageLoopWork();
++#endif
++		if (os_gettime_ns() >= deadline) {
++			blog(LOG_WARNING, "[obs-browser]: Timed out waiting for browsers to close");
++			break;
++		}
++		os_sleep_ms(4);
++	}
++}
++
+ static void BrowserShutdown(void)
+ {
+ 	CefClearSchemeHandlerFactories();
+ 
+-#ifdef ENABLE_BROWSER_QT_LOOP
+-	while (messageObject.ExecuteNextBrowserTask())
+-		;
++#ifdef __APPLE__
+ 	CefDoMessageLoopWork();
+ #endif
+ 	CefShutdown();
+ 	app = nullptr;
+ }
+ 
+-#ifndef ENABLE_BROWSER_QT_LOOP
++#ifndef __APPLE__
+ static void BrowserManagerThread(void)
+ {
+-	BrowserInit();
++	{
++		lock_guard<mutex> lock(manager_start);
++		if (manager_stopping)
++			return;
++		BrowserInit();
++	}
++	if (os_event_try(cef_started_event) != 0)
++		return;
+ 	CefRunMessageLoop();
+ 	BrowserShutdown();
+ }
+@@ -440,7 +486,7 @@ static void BrowserManagerThread(void)
+ extern "C" EXPORT void obs_browser_initialize(void)
+ {
+ 	if (!os_atomic_set_bool(&manager_initialized, true)) {
+-#ifdef ENABLE_BROWSER_QT_LOOP
++#ifdef __APPLE__
+ 		BrowserInit();
+ #else
+ 		manager_thread = thread(BrowserManagerThread);
+@@ -523,133 +569,6 @@ void RegisterBrowserSource()
+ 
+ /* ========================================================================= */
+ 
+-extern void DispatchJSEvent(std::string eventName, std::string jsonString, BrowserSource *browser = nullptr);
+-
+-static void handle_obs_frontend_event(enum obs_frontend_event event, void *)
+-{
+-	switch (event) {
+-	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
+-		DispatchJSEvent("obsStreamingStarting", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
+-		DispatchJSEvent("obsStreamingStarted", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
+-		DispatchJSEvent("obsStreamingStopping", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
+-		DispatchJSEvent("obsStreamingStopped", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_RECORDING_STARTING:
+-		DispatchJSEvent("obsRecordingStarting", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
+-		DispatchJSEvent("obsRecordingStarted", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_RECORDING_PAUSED:
+-		DispatchJSEvent("obsRecordingPaused", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_RECORDING_UNPAUSED:
+-		DispatchJSEvent("obsRecordingUnpaused", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_RECORDING_STOPPING:
+-		DispatchJSEvent("obsRecordingStopping", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_RECORDING_STOPPED:
+-		DispatchJSEvent("obsRecordingStopped", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING:
+-		DispatchJSEvent("obsReplaybufferStarting", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTED:
+-		DispatchJSEvent("obsReplaybufferStarted", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED:
+-		DispatchJSEvent("obsReplaybufferSaved", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPING:
+-		DispatchJSEvent("obsReplaybufferStopping", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED:
+-		DispatchJSEvent("obsReplaybufferStopped", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_VIRTUALCAM_STARTED:
+-		DispatchJSEvent("obsVirtualcamStarted", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_VIRTUALCAM_STOPPED:
+-		DispatchJSEvent("obsVirtualcamStopped", "null");
+-		break;
+-	case OBS_FRONTEND_EVENT_SCENE_CHANGED: {
+-		OBSSourceAutoRelease source = obs_frontend_get_current_scene();
+-
+-		if (!source) {
+-			break;
+-		}
+-
+-		const char *name = obs_source_get_name(source);
+-		if (!name) {
+-			break;
+-		}
+-
+-		nlohmann::json json = {{"name", name},
+-				       {"width", obs_source_get_width(source)},
+-				       {"height", obs_source_get_height(source)}};
+-
+-		DispatchJSEvent("obsSceneChanged", json.dump());
+-		break;
+-	}
+-	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED: {
+-		struct obs_frontend_source_list list = {};
+-		obs_frontend_get_scenes(&list);
+-		std::vector<const char *> scenes_vector;
+-		for (size_t i = 0; i < list.sources.num; i++) {
+-			obs_source_t *source = list.sources.array[i];
+-			scenes_vector.push_back(obs_source_get_name(source));
+-		}
+-		nlohmann::json json = scenes_vector;
+-		obs_frontend_source_list_free(&list);
+-
+-		DispatchJSEvent("obsSceneListChanged", json.dump());
+-		break;
+-	}
+-	case OBS_FRONTEND_EVENT_TRANSITION_CHANGED: {
+-		OBSSourceAutoRelease source = obs_frontend_get_current_transition();
+-
+-		if (!source) {
+-			break;
+-		}
+-
+-		const char *name = obs_source_get_name(source);
+-		if (!name) {
+-			break;
+-		}
+-
+-		nlohmann::json json = {{"name", name}};
+-
+-		DispatchJSEvent("obsTransitionChanged", json.dump());
+-		break;
+-	}
+-	case OBS_FRONTEND_EVENT_TRANSITION_LIST_CHANGED: {
+-		struct obs_frontend_source_list list = {};
+-		obs_frontend_get_transitions(&list);
+-		std::vector<const char *> transitions_vector;
+-		for (size_t i = 0; i < list.sources.num; i++) {
+-			obs_source_t *source = list.sources.array[i];
+-			transitions_vector.push_back(obs_source_get_name(source));
+-		}
+-		nlohmann::json json = transitions_vector;
+-		obs_frontend_source_list_free(&list);
+-
+-		DispatchJSEvent("obsTransitionListChanged", json.dump());
+-		break;
+-	}
+-	case OBS_FRONTEND_EVENT_EXIT:
+-		DispatchJSEvent("obsExit", "null");
+-		break;
+-	default:;
+-	}
+-}
+-
+ #ifdef _WIN32
+ static inline void EnumAdapterCount()
+ {
+@@ -719,6 +638,23 @@ static void check_hwaccel_support(void)
+ #elif __linux__
+ static void check_hwaccel_support(void)
+ {
++	// Mesa can advertise DMA-BUF formats with no accessible render node.
++	// In this case accelerated CEF surfaces never receive visible frames.
++	std::error_code ec;
++	bool renderNode = false;
++	for (const auto &node : std::filesystem::directory_iterator("/dev/dri", ec)) {
++		if (node.path().filename().string().rfind("renderD", 0) == 0 &&
++		    access(node.path().c_str(), R_OK | W_OK) == 0) {
++			renderNode = true;
++			break;
++		}
++	}
++	const char *software = getenv("LIBGL_ALWAYS_SOFTWARE");
++	if (!renderNode || (software && (strcmp(software, "1") == 0 || strcmp(software, "true") == 0))) {
++		hwaccel = false;
++		blog(LOG_INFO, "[obs-browser]: Using software compositing without a hardware render node");
++		return;
++	}
+ 	/* NOTE: GL_VERSION returns a string that contains the driver vendor */
+ 	const char *glVersion = NULL;
+ 
+@@ -887,7 +823,6 @@ bool obs_module_load(void)
+ 	     cef_version_info(5), cef_version_info(6), cef_version_info(7), CEF_VERSION);
+ 
+ 	RegisterBrowserSource();
+-	obs_frontend_add_event_callback(handle_obs_frontend_event, nullptr);
+ 
+ #ifdef ENABLE_BROWSER_SHARED_TEXTURE
+ 	OBSDataAutoRelease private_data = obs_get_private_data();
+@@ -901,40 +836,34 @@ bool obs_module_load(void)
+ 	return true;
+ }
+ 
+-void obs_module_post_load(void)
++#ifdef __APPLE__
++// CEF and Cocoa run on the engine's main thread.
++extern "C" EXPORT void stream3_browser_pump(void)
+ {
+-	auto vendor = obs_websocket_register_vendor("obs-browser");
+-	if (!vendor) {
+-		return;
+-	}
+-
+-	auto emit_event_request_cb = [](obs_data_t *request_data, obs_data_t *, void *) {
+-		const char *event_name = obs_data_get_string(request_data, "event_name");
+-		if (!event_name) {
+-			return;
+-		}
+-
+-		OBSDataAutoRelease event_data = obs_data_get_obj(request_data, "event_data");
+-		const char *event_data_string = event_data ? obs_data_get_json(event_data) : "{}";
+-
+-		DispatchJSEvent(event_name, event_data_string, nullptr);
+-	};
+-
+-	if (!obs_websocket_vendor_register_request(vendor, "emit_event", emit_event_request_cb, nullptr)) {
+-		blog(LOG_WARNING, "[obs-browser]: Failed to register obs-websocket request emit_event");
+-	}
++	if (manager_initialized && os_event_try(cef_started_event) == 0)
++		CefDoMessageLoopWork();
+ }
++#endif
+ 
+ void obs_module_unload(void)
+ {
+-#ifdef ENABLE_BROWSER_QT_LOOP
+-	BrowserShutdown();
++#ifdef __APPLE__
++	if (manager_initialized && os_event_try(cef_started_event) == 0) {
++		DrainBrowsers();
++		BrowserShutdown();
++	}
+ #else
+ 	if (manager_thread.joinable()) {
+-		if (!QueueCEFTask([]() { CefQuitMessageLoop(); })) {
+-			blog(LOG_DEBUG, "[obs-browser]: Failed to post CefQuit task to loop");
++		// Retirement can arrive before the first browser has initialized.
++		{
++			lock_guard<mutex> lock(manager_start);
++			manager_stopping = true;
++		}
++		if (os_event_try(cef_started_event) == 0) {
++			DrainBrowsers();
++			if (!QueueCEFTask([]() { CefQuitMessageLoop(); }))
++				blog(LOG_WARNING, "[obs-browser]: Failed to post CefQuit task to loop");
+ 		}
+-
+ 		manager_thread.join();
+ 	}
+ #endif
+diff --git a/obs-browser-source.cpp b/obs-browser-source.cpp
+index bb43839..7a929f2 100644
+--- a/obs-browser-source.cpp
++++ b/obs-browser-source.cpp
+@@ -22,7 +22,6 @@
+ #include "wide-string.hpp"
+ #include <nlohmann/json.hpp>
+ #include <util/threading.h>
+-#include <QApplication>
+ #include <util/dstr.h>
+ #include <functional>
+ #include <thread>
+@@ -33,6 +32,7 @@
+ #endif
+ 
+ #ifdef ENABLE_BROWSER_QT_LOOP
++#include <QApplication>
+ #include <QEventLoop>
+ #include <QThread>
+ #endif
+@@ -148,14 +148,18 @@ void BrowserSource::Destroy()
+ 	}
+ 	*p_prev_next = next;
+ 
+-	QueueCEFTask([this]() { delete this; });
++	// A source destroyed during CEF startup cannot have posted a create task.
++	if (os_event_try(cef_started_event) != 0)
++		delete this;
++	else
++		QueueCEFTask([this]() { delete this; });
+ }
+ 
+ void BrowserSource::ExecuteOnBrowser(BrowserFunc func, bool async)
+ {
+ 	if (!async) {
+-#ifdef ENABLE_BROWSER_QT_LOOP
+-		if (QThread::currentThread() == qApp->thread()) {
++#ifdef __APPLE__
++		if (CefCurrentlyOn(TID_UI)) {
+ 			if (!!cefBrowser) {
+ 				func(cefBrowser);
+ 			}
+@@ -189,6 +193,8 @@ void BrowserSource::ExecuteOnBrowser(BrowserFunc func, bool async)
+ bool BrowserSource::CreateBrowser()
+ {
+ 	return QueueCEFTask([this]() {
++		if (destroying)
++			return;
+ #ifdef ENABLE_BROWSER_SHARED_TEXTURE
+ 		if (hwaccel) {
+ 			obs_enter_graphics();
+@@ -242,6 +248,8 @@ bool BrowserSource::CreateBrowser()
+ 								 CefRefPtr<CefDictionaryValue>(), nullptr);
+ 
+ 		SetBrowser(browser);
++		if (!browser || destroying)
++			return;
+ 
+ 		if (reroute_audio)
+ 			cefBrowser->GetHost()->SetAudioMuted(true);
+@@ -488,34 +496,13 @@ void BrowserSource::Update(obs_data_t *settings)
+ 		n_shutdown = obs_data_get_bool(settings, "shutdown");
+ 		n_restart = obs_data_get_bool(settings, "restart_when_active");
+ 		n_css = obs_data_get_string(settings, "css");
+-		n_url = obs_data_get_string(settings, n_is_local ? "local_file" : "url");
++		n_url = obs_data_get_string(settings, "url");
++		if (n_is_local || (n_url.rfind("https://", 0) != 0 && n_url.rfind("http://", 0) != 0))
++			n_url = "about:blank";
++		n_is_local = false;
+ 		n_reroute = obs_data_get_bool(settings, "reroute_audio");
+-		n_webpage_control_level =
+-			static_cast<ControlLevel>(obs_data_get_int(settings, "webpage_control_level"));
+-
+-		if (n_is_local && !n_url.empty()) {
+-			n_url = CefURIEncode(n_url, false);
+-
+-#ifdef _WIN32
+-			size_t slash = n_url.find("%2F");
+-			size_t colon = n_url.find("%3A");
+-
+-			if (slash != std::string::npos && colon != std::string::npos && colon < slash) {
+-				n_url.replace(colon, 3, ":");
+-			}
+-#endif
+-
+-			while (n_url.find("%5C") != std::string::npos) {
+-				n_url.replace(n_url.find("%5C"), 3, "/");
+-			}
+-
+-			while (n_url.find("%2F") != std::string::npos) {
+-				n_url.replace(n_url.find("%2F"), 3, "/");
+-			}
+-
+-			// Local files are routed through our custom scheme handler to give them acess to other local files
+-			n_url = "http://absolute/" + n_url;
+-		}
++		// Browser sources render content. Only Live controls production.
++		n_webpage_control_level = ControlLevel::None;
+ 
+ 		if (n_is_local == is_local && n_fps_custom == fps_custom && n_fps == fps &&
+ 		    n_shutdown == shutdown_on_invisible && n_restart == restart && n_css == css && n_url == url &&

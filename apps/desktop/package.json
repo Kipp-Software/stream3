@@ -1,0 +1,7 @@
+{
+  "name": "stream3-desktop",
+  "version": "0.0.1-beta1",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "main": "../../dist/desktop/entry.cjs"
+}

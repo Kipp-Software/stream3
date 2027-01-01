@@ -1,0 +1,12 @@
+{
+  "name": "@stream3/client",
+  "version": "0.0.1-beta1",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@stream3/contracts": "workspace:*",
+    "effect": "4.2.3"
+  }
+}

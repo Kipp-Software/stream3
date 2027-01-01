@@ -1,0 +1,18 @@
+{
+  "name": "@stream3/contracts",
+  "version": "0.0.1-beta1",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./editor/motion": "./src/editor/motion.ts",
+    "./automation-value": "./src/automation/automation-value.ts",
+    "./automation-script-limits": "./src/automation/automation-script-limits.ts",
+    "./credential-guidance": "./src/infrastructure/credential-guidance.ts",
+    "./developer-json": "./src/developer/developer-json.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.3"
+  }
+}

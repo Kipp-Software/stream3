@@ -1,0 +1,100 @@
+@font-face {
+  font-family: "stream3 Inter";
+  src: url("./ui/fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "stream3 Inter";
+  src: url("./ui/fonts/InterVariable-Italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@layer reset;
+@layer reset {
+  /* Document reset. Component styles are owned by the StyleX UI library. */
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
+    border: 0 solid;
+  }
+  html {
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+    tab-size: 4;
+  }
+  body,
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  figure,
+  blockquote,
+  dl,
+  dd {
+    margin: 0;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+  ol,
+  ul,
+  menu {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background: transparent;
+    padding: 0;
+  }
+  button,
+  input[type="button"],
+  input[type="submit"] {
+    appearance: button;
+  }
+  img,
+  svg,
+  video,
+  canvas {
+    display: block;
+    vertical-align: middle;
+  }
+  img,
+  video {
+    max-width: 100%;
+    height: auto;
+  }
+  a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+  summary {
+    display: list-item;
+  }
+  [hidden]:not([hidden="until-found"]) {
+    display: none !important;
+  }
+  /* Native groups must not impose intrinsic sizing on compact editor panels. */
+  fieldset {
+    margin: 0;
+    padding: 0;
+    min-inline-size: 0;
+  }
+}

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
+    />
+    <title>stream3</title>
+    <style>
+      body {
+        margin: 0;
+        height: 100vh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 18px;
+        background-color: #111113;
+        color: #9c9ca6;
+        font:
+          12px system-ui,
+          sans-serif;
+        user-select: none;
+        -webkit-app-region: drag;
+      }
+      [role="status"] {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        [role="status"]::before {
+          content: "";
+          width: 10px;
+          height: 10px;
+          border: 1.5px solid #3a3a40;
+          border-top-color: currentColor;
+          border-radius: 50%;
+          animation: spin 0.9s linear infinite;
+        }
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <img
+      src="./stream3-on-ink.svg"
+      alt="stream3"
+      width="112"
+      draggable="false"
+    />
+    <div role="status">Starting…</div>
+  </body>
+</html>

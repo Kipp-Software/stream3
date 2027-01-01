@@ -1,0 +1,17 @@
+{
+  "name": "@stream3/workflows",
+  "version": "0.0.1-beta1",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./src/workflow.ts",
+    "./errors": "./src/errors.ts",
+    "./database": "./src/database.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.3",
+    "drizzle-orm": "1.0.0-rc.6",
+    "@effect/sql-sqlite-node": "4.2.3"
+  }
+}

@@ -1,0 +1,18 @@
+packages:
+  - packages/*
+overrides:
+  # Keep the patched releases until these dependencies update their ranges.
+  "semver@>=7 <7.8.6": ^7.8.6
+  "minimatch@>=9 <11.0.8": ^11.0.8
+  # node-gyp 12 uses the stream API removed by tar 8. Upgrade them together.
+  "@electron/rebuild@4.2.1>node-gyp": ^13.2.0
+  "app-builder-lib@26.18.1>tar": ^8.1.10
+allowBuilds:
+  electron: true
+  electron-winstaller: false
+  esbuild: true
+  protobufjs: false
+  uiohook-napi: false
+minimumReleaseAgeExclude:
+  - lucide-react@1.98.0
+  - "@stream3/sdk@0.0.1-beta4"

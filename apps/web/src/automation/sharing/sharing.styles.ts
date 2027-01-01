@@ -1,0 +1,101 @@
+import * as stylex from "@stylexjs/stylex";
+import { colors, space, shape } from "../../ui/tokens.stylex";
+
+export const sharingStyles = stylex.create({
+  workspace: { width: "100%", maxWidth: 760, minWidth: 0 },
+  stack: {
+    display: "flex",
+    flexDirection: "column",
+    gap: space.md,
+    minWidth: 0,
+  },
+  group: {
+    display: "flex",
+    flexDirection: "column",
+    gap: space.md,
+    minWidth: 0,
+    paddingBlock: space.md,
+  },
+  toolbar: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: space.sm,
+  },
+  toolbarSelect: { flex: "1 1 180px", width: "auto" },
+  action: { alignSelf: "flex-start" },
+  rowAction: {
+    flexShrink: 0,
+    opacity: {
+      default: 0,
+      [stylex.when.ancestor(":hover")]: 1,
+      [stylex.when.ancestor(":focus-within")]: 1,
+      "@media (hover: none)": 1,
+    },
+    pointerEvents: {
+      default: "none",
+      [stylex.when.ancestor(":hover")]: "auto",
+      [stylex.when.ancestor(":focus-within")]: "auto",
+      "@media (hover: none)": "auto",
+    },
+    transform: {
+      default: "translateX(4px)",
+      [stylex.when.ancestor(":hover")]: "translateX(0)",
+      [stylex.when.ancestor(":focus-within")]: "translateX(0)",
+      "@media (hover: none)": "translateX(0)",
+    },
+    transitionProperty: "opacity, transform",
+    transitionDuration: {
+      default: "160ms",
+      "@media (prefers-reduced-motion: reduce)": "0ms",
+    },
+  },
+  title: { fontWeight: 600 },
+  heading: { display: "inline-flex", alignItems: "center", gap: space.sm },
+  list: { display: "flex", flexDirection: "column", gap: 0 },
+  entry: {
+    display: "flex",
+    alignItems: "center",
+    gap: space.md,
+    paddingBlock: space.sm,
+    paddingInline: space.sm,
+    borderRadius: shape.control,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": colors["--hover"],
+      ":focus-within": colors["--hover"],
+    },
+  },
+  content: {
+    display: "flex",
+    flexDirection: "column",
+    gap: space.xs,
+    minWidth: 0,
+    flex: 1,
+  },
+  metadata: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: space.md,
+    color: colors["--muted"],
+    fontSize: 11,
+  },
+  name: {
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  select: {
+    display: "flex",
+    flex: 1,
+    minWidth: 0,
+    height: "auto",
+    textAlign: "left",
+    justifyContent: "flex-start",
+    paddingBlock: space.sm,
+    paddingInline: space.sm,
+    borderRadius: shape.control,
+  },
+});

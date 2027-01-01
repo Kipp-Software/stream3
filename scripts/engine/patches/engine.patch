@@ -1,0 +1,2038 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7ae5611..a7eb046 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -30,8 +30,6 @@ if(OS_MACOS)
+ endif()
+ add_subdirectory(plugins)
+ 
+-add_subdirectory(test/test-input)
+-
+-add_subdirectory(frontend)
++add_subdirectory("${STREAM3_ENGINE_SOURCE}" stream3-engine)
+ 
+ message_configuration()
+diff --git a/cmake/linux/helpers.cmake b/cmake/linux/helpers.cmake
+index 300bec9..5e8e0ba 100644
+--- a/cmake/linux/helpers.cmake
++++ b/cmake/linux/helpers.cmake
+@@ -39,13 +39,13 @@ function(set_target_properties_obs target)
+       VERBATIM
+     )
+ 
+-    if(target STREQUAL obs-studio)
++    if(target STREQUAL stream3-engine)
+       get_property(obs_executables GLOBAL PROPERTY _OBS_EXECUTABLES)
+       get_property(obs_modules GLOBAL PROPERTY OBS_MODULES_ENABLED)
+       add_dependencies(${target} ${obs_executables} ${obs_modules})
+ 
+-      target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/../AUTHORS"
+-                          "${OBS_DATA_DESTINATION}/obs-studio/authors"
++      target_add_resource(${target} "${CMAKE_SOURCE_DIR}/AUTHORS"
++                          "${OBS_DATA_DESTINATION}/stream3/authors"
+       )
+     elseif(target STREQUAL browser-helper)
+       set_property(GLOBAL APPEND PROPERTY _OBS_EXECUTABLES ${target})
+diff --git a/cmake/macos/buildspec.cmake b/cmake/macos/buildspec.cmake
+index f54608e..fa1e84c 100644
+--- a/cmake/macos/buildspec.cmake
++++ b/cmake/macos/buildspec.cmake
+@@ -16,7 +16,7 @@ function(_check_dependencies_macos)
+   set(qt6_destination "obs-deps-qt6-VERSION-ARCH")
+   set(cef_filename "cef_binary_VERSION_macos_ARCH_REVISION.tar.xz")
+   set(cef_destination "cef_binary_VERSION_macos_ARCH")
+-  set(dependencies_list prebuilt qt6 cef)
++  set(dependencies_list prebuilt cef)
+ 
+   _check_dependencies(${dependencies_list})
+ 
+diff --git a/cmake/macos/helpers.cmake b/cmake/macos/helpers.cmake
+index e7e64ef..72fc402 100644
+--- a/cmake/macos/helpers.cmake
++++ b/cmake/macos/helpers.cmake
+@@ -39,11 +39,11 @@ function(set_target_properties_obs target)
+ 
+   # Target is a GUI or CLI application
+   if(target_type STREQUAL EXECUTABLE)
+-    if(target STREQUAL obs-studio)
++    if(target STREQUAL stream3-engine)
+       set_target_properties(
+         ${target}
+         PROPERTIES
+-          OUTPUT_NAME OBS
++          OUTPUT_NAME Stream3Engine
+           MACOSX_BUNDLE TRUE
+           MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/Info.plist.in"
+           XCODE_EMBED_FRAMEWORKS_REMOVE_HEADERS_ON_COPY YES
+@@ -54,22 +54,22 @@ function(set_target_properties_obs target)
+ 
+       set_target_xcode_properties(
+         ${target}
+-        PROPERTIES PRODUCT_BUNDLE_IDENTIFIER com.obsproject.obs-studio
+-                   PRODUCT_NAME OBS
+-                   ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
++        PROPERTIES PRODUCT_BUNDLE_IDENTIFIER app.stream3.engine
++                   PRODUCT_NAME Stream3Engine
+                    CURRENT_PROJECT_VERSION ${OBS_BUILD_NUMBER}
+-                   MARKETING_VERSION ${OBS_VERSION_CANONICAL}
++                   MARKETING_VERSION ${STREAM3_APP_VERSION}
+                    GENERATE_INFOPLIST_FILE YES
+                    COPY_PHASE_STRIP NO
+                    CLANG_ENABLE_OBJC_ARC YES
+                    SKIP_INSTALL NO
+                    INSTALL_PATH "$(LOCAL_APPS_DIR)"
+-                   INFOPLIST_KEY_CFBundleDisplayName "OBS Studio"
+-                   INFOPLIST_KEY_NSHumanReadableCopyright "(c) 2012-${CURRENT_YEAR} Lain Bailey"
+-                   INFOPLIST_KEY_NSCameraUsageDescription "OBS needs to access the camera to enable camera sources to work."
+-                   INFOPLIST_KEY_NSMicrophoneUsageDescription "OBS needs to access the microphone to enable audio input."
+-                   INFOPLIST_KEY_NSAppleEventsUsageDescription "OBS needs to access background events to enable hotkeys while not in focus."
+-                   INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription "A webpage in OBS Studio is trying to access Bluetooth. OBS Studio will never need access. We recommend denying this request."
++                   INFOPLIST_KEY_CFBundleDisplayName "stream3 Capture"
++                   INFOPLIST_KEY_LSUIElement YES
++                   INFOPLIST_KEY_NSHumanReadableCopyright "stream3 and OBS contributors"
++                   INFOPLIST_KEY_NSCameraUsageDescription "stream3 uses your camera when you select a camera source."
++                   INFOPLIST_KEY_NSMicrophoneUsageDescription "stream3 uses your microphone when you select a microphone source."
++                   INFOPLIST_KEY_NSAppleEventsUsageDescription "stream3 uses shortcuts you configure to control your show."
++                   INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription "A browser source requested Bluetooth. Only allow sources that you trust."
+       )
+ 
+       get_property(obs_dependencies GLOBAL PROPERTY _OBS_DEPENDENCIES)
+@@ -103,52 +103,11 @@ function(set_target_properties_obs target)
+         )
+       endforeach()
+ 
+-      if(VIRTUALCAM_DEVICE_UUID AND VIRTUALCAM_SOURCE_UUID AND VIRTUALCAM_SINK_UUID)
+-        set(has_virtualcam_uuids TRUE)
+-      else()
+-        set(has_virtualcam_uuids FALSE)
+-      endif()
+-
+-      if(CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE STREQUAL Automatic)
+-        if(has_virtualcam_uuids)
+-          set(entitlements_file "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/entitlements-extension.plist")
+-        else()
+-          set(entitlements_file "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/entitlements.plist")
+-        endif()
+-      else()
+-        if(has_virtualcam_uuids AND OBS_PROVISIONING_PROFILE)
+-          set(entitlements_file "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/entitlements-extension.plist")
+-          set_target_properties(
+-            ${target}
+-            PROPERTIES XCODE_ATTRIBUTE_PROVISIONING_PROFILE_SPECIFIER "${OBS_PROVISIONING_PROFILE}"
+-          )
+-          configure_file(cmake/macos/exportOptions-extension.plist.in ${CMAKE_BINARY_DIR}/exportOptions.plist)
+-        else()
+-          set(entitlements_file "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/entitlements.plist")
+-          configure_file(cmake/macos/exportOptions.plist.in ${CMAKE_BINARY_DIR}/exportOptions.plist)
+-        endif()
+-      endif()
+-
+-      if(NOT EXISTS "${entitlements_file}")
+-        message(FATAL_ERROR "Target ${target} is missing an entitlements file in its cmake directory.")
+-      endif()
+-
+-      set_target_properties(${target} PROPERTIES XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${entitlements_file}")
+-
+-      add_custom_command(
+-        TARGET ${target}
+-        POST_BUILD
+-        COMMAND /bin/ln -fs obs-frontend-api.dylib libobs-frontend-api.1.dylib
+-        WORKING_DIRECTORY "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
+-        COMMENT "Create symlink for legacy obs-frontend-api"
+-      )
+-
+-      if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/qt.conf")
+-        target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/qt.conf")
+-      endif()
++      set_target_properties(${target} PROPERTIES XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS
++                            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/entitlements.plist")
+ 
+-      target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/Assets.xcassets")
+-      target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/../AUTHORS")
++      target_add_resource(${target} "${STREAM3_ENGINE_SOURCE}/../../resources/icon.icns")
++      target_add_resource(${target} "${CMAKE_SOURCE_DIR}/AUTHORS")
+ 
+       if(TARGET obs-dal-plugin)
+         add_custom_command(
+diff --git a/cmake/windows/buildspec.cmake b/cmake/windows/buildspec.cmake
+index f2a5849..ee6b90a 100644
+--- a/cmake/windows/buildspec.cmake
++++ b/cmake/windows/buildspec.cmake
+@@ -95,15 +95,12 @@ function(_check_dependencies_windows)
+     set(dependencies_list prebuilt)
+   else()
+     string(TOLOWER "${CMAKE_VS_PLATFORM_NAME}" arch)
+-    set(dependencies_list prebuilt qt6 cef)
++    set(dependencies_list prebuilt cef)
+   endif()
+   set(platform windows-${arch})
+ 
+   _check_dependencies(${dependencies_list})
+ 
+-  if(NOT CMAKE_VS_PLATFORM_NAME STREQUAL Win32)
+-    _handle_qt_cross_compile(${CMAKE_HOST_SYSTEM_PROCESSOR} DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.deps/${qt6_destination}")
+-  endif()
+ endfunction()
+ 
+ _check_dependencies_windows()
+diff --git a/cmake/windows/helpers.cmake b/cmake/windows/helpers.cmake
+index e2fbadf..8affd24 100644
+--- a/cmake/windows/helpers.cmake
++++ b/cmake/windows/helpers.cmake
+@@ -35,13 +35,13 @@ function(set_target_properties_obs target)
+ 
+     _target_install_obs(${target} DESTINATION ${OBS_EXECUTABLE_DESTINATION})
+ 
+-    if(target STREQUAL obs-studio)
++    if(target STREQUAL stream3-engine)
+       get_property(obs_executables GLOBAL PROPERTY _OBS_EXECUTABLES)
+       get_property(obs_modules GLOBAL PROPERTY OBS_MODULES_ENABLED)
+       add_dependencies(${target} ${obs_executables} ${obs_modules})
+       _bundle_dependencies(${target})
+-      target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/../AUTHORS"
+-                          "${OBS_DATA_DESTINATION}/obs-studio/authors"
++      target_add_resource(${target} "${CMAKE_SOURCE_DIR}/AUTHORS"
++                          "${OBS_DATA_DESTINATION}/stream3/authors"
+       )
+     elseif(target STREQUAL obs-browser-helper)
+       set_property(GLOBAL APPEND PROPERTY _OBS_EXECUTABLES ${target})
+@@ -318,8 +318,8 @@ function(target_install_resources target)
+     get_target_property(target_type ${target} TYPE)
+     if(target_type STREQUAL MODULE_LIBRARY)
+       set(target_destination "${OBS_PLUGIN_DESTINATION}/${target}/data")
+-    elseif(target STREQUAL obs-studio)
+-      set(target_destination "${OBS_DATA_DESTINATION}/obs-studio")
++    elseif(target STREQUAL stream3-engine)
++      set(target_destination "${OBS_DATA_DESTINATION}/stream3")
+     else()
+       set(target_destination "${OBS_DATA_DESTINATION}/${target}")
+     endif()
+@@ -352,8 +352,8 @@ function(target_add_resource target resource)
+     set(target_destination "${ARGN}")
+   elseif(target_type STREQUAL MODULE_LIBRARY)
+     set(target_destination "${OBS_PLUGIN_DESTINATION}/${target}/data")
+-  elseif(target STREQUAL obs-studio)
+-    set(target_destination "${OBS_DATA_DESTINATION}/obs-studio")
++  elseif(target STREQUAL stream3-engine)
++    set(target_destination "${OBS_DATA_DESTINATION}/stream3")
+   else()
+     set(target_destination "${OBS_DATA_DESTINATION}/${target}")
+   endif()
+diff --git a/libobs/obs-cocoa.m b/libobs/obs-cocoa.m
+index 6acb1f1..5ab0ee2 100644
+--- a/libobs/obs-cocoa.m
++++ b/libobs/obs-cocoa.m
+@@ -412,8 +412,6 @@ static const macOS_glyph_desc_t key_glyphs[(keyCodeMask >> 8)] = {
+ 
+ struct obs_hotkeys_platform {
+     volatile long refs;
+-    CFMachPortRef eventTap;
+-    bool is_key_down[OBS_KEY_LAST_VALUE];
+     TISInputSourceRef tis;
+     CFDataRef layout_data;
+     UCKeyboardLayout *layout;
+@@ -446,12 +444,6 @@ static void hotkeys_release(obs_hotkeys_platform_t *platform)
+             platform->layout_data = NULL;
+         }
+ 
+-        if (platform->eventTap) {
+-            CGEventTapEnable(platform->eventTap, false);
+-            CFRelease(platform->eventTap);
+-            platform->eventTap = NULL;
+-        }
+-
+         bfree(platform);
+     }
+ }
+@@ -507,42 +499,6 @@ static bool log_layout_name(TISInputSourceRef tis)
+ 
+ // MARK: macOS Hotkey CoreFoundation Callbacks
+ 
+-static CGEventRef KeyboardEventProc(CGEventTapProxy proxy __unused, CGEventType type, CGEventRef event, void *userInfo)
+-{
+-    obs_hotkeys_platform_t *platform = userInfo;
+-
+-    const CGEventFlags flags = CGEventGetFlags(event);
+-    platform->is_key_down[OBS_KEY_SHIFT] = !!(flags & kCGEventFlagMaskShift);
+-    platform->is_key_down[OBS_KEY_ALT] = !!(flags & kCGEventFlagMaskAlternate);
+-    platform->is_key_down[OBS_KEY_META] = !!(flags & kCGEventFlagMaskCommand);
+-    platform->is_key_down[OBS_KEY_CONTROL] = !!(flags & kCGEventFlagMaskControl);
+-
+-    switch (type) {
+-        case kCGEventKeyDown: {
+-            const int64_t keycode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+-            platform->is_key_down[obs_key_from_virtual_key(keycode)] = true;
+-            break;
+-        }
+-        case kCGEventKeyUp: {
+-            const int64_t keycode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+-            platform->is_key_down[obs_key_from_virtual_key(keycode)] = false;
+-            break;
+-        }
+-        case kCGEventFlagsChanged: {
+-            break;
+-        }
+-        case kCGEventTapDisabledByTimeout: {
+-            blog(LOG_DEBUG, "[hotkeys-cocoa]: Hotkey event tap disabled by timeout. Reenabling...");
+-            CGEventTapEnable(platform->eventTap, true);
+-            break;
+-        }
+-        default: {
+-            blog(LOG_WARNING, "[hotkeys-cocoa]: Received unexpected event with code '%d'", type);
+-        }
+-    }
+-    return event;
+-}
+-
+ static void InputMethodChangedProc(CFNotificationCenterRef center __unused, void *observer,
+                                    CFNotificationName name __unused, const void *object __unused,
+                                    CFDictionaryRef userInfo __unused)
+@@ -583,27 +539,7 @@ bool obs_hotkeys_platform_init(struct obs_core_hotkeys *hotkeys)
+ 
+     obs_hotkeys_platform_t *platform = bzalloc(sizeof(obs_hotkeys_platform_t));
+ 
+-    const bool has_event_access = CGPreflightListenEventAccess();
+-    if (has_event_access) {
+-        platform->eventTap = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
+-                                              CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+-                                                  CGEventMaskBit(kCGEventFlagsChanged),
+-                                              KeyboardEventProc, platform);
+-        if (!platform->eventTap) {
+-            blog(LOG_WARNING, "[hotkeys-cocoa]: Couldn't create hotkey event tap.");
+-            hotkeys_release(platform);
+-            platform = NULL;
+-            return false;
+-        }
+-        CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, platform->eventTap, 0);
+-        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopCommonModes);
+-        CFRelease(source);
+-
+-        CGEventTapEnable(platform->eventTap, true);
+-    } else {
+-        blog(LOG_WARNING, "[hotkeys-cocoa]: No event permissions, could not add global hotkeys.");
+-    }
+-
++    // The desktop owns opt-in input observation. Never install a second event tap.
+     platform->tis = TISCopyCurrentKeyboardLayoutInputSource();
+     platform->layout_data = (CFDataRef) TISGetInputSourceProperty(platform->tis, kTISPropertyUnicodeKeyLayoutData);
+ 
+@@ -674,29 +610,9 @@ obs_key_t obs_key_from_virtual_key(int keyCode)
+     return OBS_KEY_NONE;
+ }
+ 
+-bool obs_hotkeys_platform_is_pressed(obs_hotkeys_platform_t *platform, obs_key_t key)
++bool obs_hotkeys_platform_is_pressed(obs_hotkeys_platform_t *platform __unused, obs_key_t key __unused)
+ {
+-    if (key >= OBS_KEY_MOUSE1 && key <= OBS_KEY_MOUSE29) {
+-        int button = key - 1;
+-
+-        NSUInteger buttons = [NSEvent pressedMouseButtons];
+-
+-        if ((buttons & (1 << button)) != 0) {
+-            return true;
+-        } else {
+-            return false;
+-        }
+-    }
+-
+-    if (!platform) {
+-        return false;
+-    }
+-
+-    if (key >= OBS_KEY_LAST_VALUE) {
+-        return false;
+-    }
+-
+-    return platform->is_key_down[key];
++    return false;
+ }
+ 
+ static void unichar_to_utf8(const UniChar *character, char *buffer)
+diff --git a/libobs/obs-encoder.c b/libobs/obs-encoder.c
+index 403f01e..f16b565 100644
+--- a/libobs/obs-encoder.c
++++ b/libobs/obs-encoder.c
+@@ -1514,7 +1514,8 @@ static inline bool video_pause_check_internal(struct pause_data *pause, uint64_t
+ 		return false;
+ 	}
+ 
+-	if (ts == pause->ts_end) {
++	// A skipped render frame can cross the scheduled resume timestamp.
++	if (pause->ts_end && ts >= pause->ts_end) {
+ 		pause->ts_start = 0;
+ 		pause->ts_end = 0;
+ 
+@@ -1801,6 +1802,14 @@ static inline bool audio_pause_check_internal(struct pause_data *pause, struct a
+ 		return false;
+ 	}
+ 
++	// Pause and resume may land in the same audio block. Do not wait
++	// forever for a resume timestamp we have already passed.
++	if (pause->ts_end && (pause->ts_start == pause->ts_end || pause->ts_end <= data->timestamp)) {
++		pause->ts_start = 0;
++		pause->ts_end = 0;
++		return false;
++	}
++
+ 	end_ts = data->timestamp + audio_frames_to_ns(sample_rate, data->frames);
+ 
+ 	if (pause->ts_start >= data->timestamp) {
+diff --git a/libobs/obs.c b/libobs/obs.c
+index 0058e0c..b71bb3b 100644
+--- a/libobs/obs.c
++++ b/libobs/obs.c
+@@ -1138,7 +1138,6 @@ static pthread_once_t obs_pthread_once_init_token = PTHREAD_ONCE_INIT;
+ static inline bool obs_init_hotkeys(void)
+ {
+ 	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
+-	bool success = false;
+ 
+ 	assert(hotkeys != NULL);
+ 
+@@ -1156,35 +1155,13 @@ static inline bool obs_init_hotkeys(void)
+ 	if (!obs_hotkeys_platform_init(hotkeys))
+ 		return false;
+ 
+-	if (pthread_mutex_init_recursive(&hotkeys->mutex) != 0)
+-		goto fail;
+-
+-	if (os_event_init(&hotkeys->stop_event, OS_EVENT_TYPE_MANUAL) != 0)
+-		goto fail;
+-	if (pthread_create(&hotkeys->hotkey_thread, NULL, obs_hotkey_thread, NULL))
+-		goto fail;
+-
++	// Keep module registrations and key names. Only stream3 owns global shortcuts.
+ 	hotkeys->strict_modifiers = true;
+-	hotkeys->hotkey_thread_initialized = true;
+-
+-	success = true;
+-
+-fail:
+-	return success;
++	return pthread_mutex_init_recursive(&hotkeys->mutex) == 0;
+ }
+ 
+ static inline void stop_hotkeys(void)
+ {
+-	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
+-	void *thread_ret;
+-
+-	if (hotkeys->hotkey_thread_initialized) {
+-		os_event_signal(hotkeys->stop_event);
+-		pthread_join(hotkeys->hotkey_thread, &thread_ret);
+-		hotkeys->hotkey_thread_initialized = false;
+-	}
+-
+-	os_event_destroy(hotkeys->stop_event);
+ 	obs_hotkeys_free();
+ }
+ 
+diff --git a/plugins/CMakeLists.txt b/plugins/CMakeLists.txt
+index 397b703..e88c09d 100644
+--- a/plugins/CMakeLists.txt
++++ b/plugins/CMakeLists.txt
+@@ -34,14 +34,6 @@ macro(check_obs_browser)
+   endif()
+ endmacro()
+ 
+-macro(check_obs_websocket)
+-  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/obs-websocket/CMakeLists.txt")
+-    message(FATAL_ERROR "Required submodule 'obs-websocket' not available.")
+-  else()
+-    add_core_module(obs-websocket)
+-  endif()
+-endmacro()
+-
+ # Add plugins in alphabetical order to retain order in IDE projects
+ add_core_module(
+     aja
+@@ -65,11 +57,6 @@ add_core_module(
+     PLATFORMS WINDOWS MACOS LINUX
+     WITH_MESSAGE
+ )
+-add_core_module(
+-    frontend-tools
+-    PLATFORMS WINDOWS MACOS LINUX
+-    WITH_MESSAGE
+-)
+ add_core_module(image-source)
+ add_core_module(linux-alsa PLATFORMS LINUX FREEBSD OPENBSD)
+ add_core_module(linux-capture PLATFORMS LINUX FREEBSD OPENBSD)
+@@ -105,8 +92,6 @@ add_core_module(
+ )
+ add_core_module(obs-webrtc)
+ 
+-check_obs_websocket()
+-
+ add_core_module(obs-x264)
+ add_core_module(oss-audio PLATFORMS FREEBSD OPENBSD)
+ add_core_module(rtmp-services)
+diff --git a/plugins/linux-pipewire/camera-portal.c b/plugins/linux-pipewire/camera-portal.c
+index 794f849..a66d5e9 100644
+--- a/plugins/linux-pipewire/camera-portal.c
++++ b/plugins/linux-pipewire/camera-portal.c
+@@ -988,11 +988,13 @@ static void on_registry_global_cb(void *user_data, uint32_t id, uint32_t permiss
+ 	struct pw_registry *registry;
+ 	const char *device_id;
+ 
+-	if (strcmp(type, PW_TYPE_INTERFACE_Node) != 0)
++	if (!props || strcmp(type, PW_TYPE_INTERFACE_Node) != 0)
+ 		return;
+ 
+ 	registry = obs_pipewire_get_registry(connection->obs_pw);
+ 	device_id = spa_dict_lookup(props, SPA_KEY_NODE_NAME);
++	if (!device_id)
++		return;
+ 
+ 	blog(LOG_INFO, "[camera-portal] Found device %s", device_id);
+ 
+@@ -1057,13 +1059,24 @@ static void on_pipewire_remote_opened_cb(GObject *source, GAsyncResult *res, voi
+ 	int fd_index;
+ 
+ 	result = g_dbus_proxy_call_with_unix_fd_list_finish(G_DBUS_PROXY(source), &fd_list, res, &error);
++	if (!connection)
++		return;
++
++	/* Both successful setup and failures end this attempt. A later explicit
++	 * camera add may retry, but a property refresh must never prompt. */
++	connection->initializing = false;
+ 	if (error) {
+ 		if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+ 			blog(LOG_ERROR, "[camera-portal] Error retrieving PipeWire fd: %s", error->message);
+ 		return;
+ 	}
+ 
+-	g_variant_get(result, "(h)", &fd_index, &error);
++	if (!result || !fd_list || !g_variant_is_of_type(result, G_VARIANT_TYPE("(h)")))
++		return;
++
++	g_variant_get(result, "(h)", &fd_index);
++	if (fd_index < 0 || fd_index >= g_unix_fd_list_get_length(fd_list))
++		return;
+ 
+ 	pipewire_fd = g_unix_fd_list_get(fd_list, fd_index, &error);
+ 	if (error) {
+@@ -1072,9 +1085,11 @@ static void on_pipewire_remote_opened_cb(GObject *source, GAsyncResult *res, voi
+ 		return;
+ 	}
+ 
+-	connection->obs_pw = obs_pipewire_connect_fd(pipewire_fd, &registry_events, connection);
+-
+-	obs_pipewire_roundtrip(connection->obs_pw);
++	connection->obs_pw = obs_pipewire_connect_fd(pipewire_fd);
++	if (connection->obs_pw) {
++		obs_pipewire_watch_registry(connection->obs_pw, &registry_events, connection);
++		obs_pipewire_roundtrip(connection->obs_pw);
++	}
+ }
+ 
+ static void open_pipewire_remote(void)
+@@ -1097,9 +1112,13 @@ static void on_access_camera_response_received_cb(GVariant *parameters, void *us
+ 	g_autoptr(GVariant) result = NULL;
+ 	uint32_t response;
+ 
++	if (!connection)
++		return;
++
+ 	g_variant_get(parameters, "(u@a{sv})", &response, &result);
+ 
+ 	if (response != 0) {
++		connection->initializing = false;
+ 		blog(LOG_WARNING, "[camera-portal] Failed to create session, denied or cancelled by user");
+ 		return;
+ 	}
+@@ -1118,6 +1137,13 @@ static void on_access_camera_finished_cb(GObject *source, GAsyncResult *res, voi
+ 
+ 	result = g_dbus_proxy_call_finish(G_DBUS_PROXY(source), res, &error);
+ 	if (error) {
++		if (connection) {
++			/* No Response is coming. Release its subscription before a retry. */
++			g_cancellable_cancel(connection->cancellable);
++			g_clear_object(&connection->cancellable);
++			connection->cancellable = g_cancellable_new();
++			connection->initializing = false;
++		}
+ 		if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+ 			blog(LOG_ERROR, "[camera-portal] Error accessing camera: %s", error->message);
+ 		return;
+@@ -1149,17 +1175,23 @@ static void access_camera(struct camera_portal_source *camera_source)
+ 	if (connection->initializing)
+ 		return;
+ 
++	GDBusConnection *bus = portal_get_dbus_connection();
++	if (!bus || g_dbus_connection_is_closed(bus))
++		return;
++	GDBusProxy *proxy = get_camera_portal_proxy();
++	if (!proxy)
++		return;
++
+ 	portal_create_request_path(&request_path, &request_token);
+ 
+-	portal_signal_subscribe(request_path, NULL, on_access_camera_response_received_cb, NULL);
++	portal_signal_subscribe(request_path, connection->cancellable, on_access_camera_response_received_cb, NULL);
+ 
+ 	g_variant_builder_init(&builder, G_VARIANT_TYPE_VARDICT);
+ 	g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request_token));
+ 
+-	g_dbus_proxy_call(get_camera_portal_proxy(), "AccessCamera", g_variant_new("(a{sv})", &builder),
+-			  G_DBUS_CALL_FLAGS_NONE, -1, connection->cancellable, on_access_camera_finished_cb, NULL);
+-
+ 	connection->initializing = true;
++	g_dbus_proxy_call(proxy, "AccessCamera", g_variant_new("(a{sv})", &builder), G_DBUS_CALL_FLAGS_NONE, -1,
++			  connection->cancellable, on_access_camera_finished_cb, NULL);
+ 
+ 	bfree(request_token);
+ 	bfree(request_path);
+diff --git a/plugins/linux-pipewire/pipewire.c b/plugins/linux-pipewire/pipewire.c
+index d312a18..52a2bf5 100644
+--- a/plugins/linux-pipewire/pipewire.c
++++ b/plugins/linux-pipewire/pipewire.c
+@@ -29,6 +29,7 @@
+ #include <glib/gstdio.h>
+ 
+ #include <fcntl.h>
++#include <sys/mman.h>
+ #include <glad/glad.h>
+ #include <libdrm/drm_fourcc.h>
+ #include <pipewire/pipewire.h>
+@@ -708,6 +709,44 @@ done:
+ 	pw_stream_queue_buffer(obs_pw_stream->stream, b);
+ }
+ 
++// A portal may supply a mappable MemFd without a readable data pointer.
++// Keep our read-only view local to this frame and return it before requeueing.
++static gs_texture_t *memory_texture(const struct spa_data *plane, uint32_t width, uint32_t height,
++				    enum gs_color_format format)
++{
++	const struct spa_chunk *chunk = plane->chunk;
++	const uint64_t row = (uint64_t)width * gs_get_format_bpp(format) / 8;
++	if (!row || !height || row > plane->maxsize || chunk->stride < 0)
++		return NULL;
++
++	const uint32_t pitch = chunk->stride ? (uint32_t)chunk->stride : (uint32_t)row;
++	const uint64_t length = (uint64_t)pitch * (height - 1) + row;
++	if (pitch < row || length > chunk->size || chunk->offset > plane->maxsize ||
++	    length > plane->maxsize - chunk->offset)
++		return NULL;
++
++	const uint8_t *pixels = plane->data;
++	void *mapping = MAP_FAILED;
++	if (plane->type == SPA_DATA_MemFd && (!pixels || !(plane->flags & SPA_DATA_FLAG_READABLE))) {
++		if (plane->fd < 0)
++			return NULL;
++		mapping = mmap(NULL, plane->maxsize, PROT_READ, MAP_SHARED, plane->fd, plane->mapoffset);
++		if (mapping == MAP_FAILED)
++			return NULL;
++		pixels = mapping;
++	}
++	if (!pixels)
++		return NULL;
++
++	pixels += chunk->offset;
++	gs_texture_t *texture = gs_texture_create(width, height, format, 1, pitch == row ? &pixels : NULL, GS_DYNAMIC);
++	if (texture && pitch != row)
++		gs_texture_set_image(texture, pixels, pitch, false);
++	if (mapping != MAP_FAILED)
++		munmap(mapping, plane->maxsize);
++	return texture;
++}
++
+ static void process_video_sync(obs_pipewire_stream *obs_pw_stream)
+ {
+ 	obs_pipewire *obs_pw = obs_pw_stream->obs_pw;
+@@ -850,10 +889,11 @@ static void process_video_sync(obs_pipewire_stream *obs_pw_stream)
+ 		}
+ 
+ 		g_clear_pointer(&obs_pw_stream->texture, gs_texture_destroy);
+-		obs_pw_stream->texture = gs_texture_create(obs_pw_stream->format.info.raw.size.width,
+-							   obs_pw_stream->format.info.raw.size.height,
+-							   obs_pw_video_format.gs_format, 1,
+-							   (const uint8_t **)&buffer->datas[0].data, GS_DYNAMIC);
++		obs_pw_stream->texture = memory_texture(&buffer->datas[0], obs_pw_stream->format.info.raw.size.width,
++						       obs_pw_stream->format.info.raw.size.height,
++						       obs_pw_video_format.gs_format);
++		if (!obs_pw_stream->texture)
++			goto read_metadata;
+ 	}
+ 
+ 	if (obs_pw_video_format.swap_red_blue)
+@@ -1113,20 +1153,22 @@ static const struct pw_core_events core_events = {
+ 
+ /* obs_source_info methods */
+ 
+-obs_pipewire *obs_pipewire_connect_fd(int pipewire_fd, const struct pw_registry_events *registry_events,
+-				      void *user_data)
++obs_pipewire *obs_pipewire_connect_fd(int pipewire_fd)
+ {
+ 	obs_pipewire *obs_pw;
+ 
+ 	obs_pw = bzalloc(sizeof(obs_pipewire));
+ 	obs_pw->pipewire_fd = pipewire_fd;
+ 	obs_pw->thread_loop = pw_thread_loop_new("PipeWire thread loop", NULL);
++	if (!obs_pw->thread_loop)
++		goto failed_client;
+ 	obs_pw->context = pw_context_new(pw_thread_loop_get_loop(obs_pw->thread_loop), NULL, 0);
++	if (!obs_pw->context)
++		goto failed_client;
+ 
+ 	if (pw_thread_loop_start(obs_pw->thread_loop) < 0) {
+ 		blog(LOG_WARNING, "Error starting threaded mainloop");
+-		bfree(obs_pw);
+-		return NULL;
++		goto failed_client;
+ 	}
+ 
+ 	pw_thread_loop_lock(obs_pw->thread_loop);
+@@ -1136,8 +1178,8 @@ obs_pipewire *obs_pipewire_connect_fd(int pipewire_fd, const struct pw_registry_
+ 	if (!obs_pw->core) {
+ 		blog(LOG_WARNING, "Error creating PipeWire core: %m");
+ 		pw_thread_loop_unlock(obs_pw->thread_loop);
+-		bfree(obs_pw);
+-		return NULL;
++		pw_thread_loop_stop(obs_pw->thread_loop);
++		goto failed_client;
+ 	}
+ 
+ 	pw_core_add_listener(obs_pw->core, &obs_pw->core_listener, &core_events, obs_pw);
+@@ -1146,18 +1188,28 @@ obs_pipewire *obs_pipewire_connect_fd(int pipewire_fd, const struct pw_registry_
+ 	obs_pw->sync_id = pw_core_sync(obs_pw->core, PW_ID_CORE, obs_pw->sync_id);
+ 	pw_thread_loop_wait(obs_pw->thread_loop);
+ 
+-	/* Registry */
+-	if (registry_events) {
+-		obs_pw->registry = pw_core_get_registry(obs_pw->core, PW_VERSION_REGISTRY, 0);
+-		pw_registry_add_listener(obs_pw->registry, &obs_pw->registry_listener, registry_events, user_data);
+-		blog(LOG_INFO, "[pipewire] Created registry %p", obs_pw->registry);
+-	}
+-
+-	pw_thread_loop_unlock(obs_pw->thread_loop);
+-
+ 	obs_pw->streams = g_ptr_array_new();
++	pw_thread_loop_unlock(obs_pw->thread_loop);
+ 
+ 	return obs_pw;
++
++failed_client:
++	blog(LOG_WARNING, "[pipewire] Could not open the PipeWire client. Check its configuration and modules.");
++	g_clear_pointer(&obs_pw->context, pw_context_destroy);
++	g_clear_pointer(&obs_pw->thread_loop, pw_thread_loop_destroy);
++	close(pipewire_fd);
++	bfree(obs_pw);
++	return NULL;
++}
++
++// Publish the connection to the source before registering device callbacks.
++void obs_pipewire_watch_registry(obs_pipewire *obs_pw, const struct pw_registry_events *events, void *data)
++{
++	pw_thread_loop_lock(obs_pw->thread_loop);
++	obs_pw->registry = pw_core_get_registry(obs_pw->core, PW_VERSION_REGISTRY, 0);
++	if (obs_pw->registry)
++		pw_registry_add_listener(obs_pw->registry, &obs_pw->registry_listener, events, data);
++	pw_thread_loop_unlock(obs_pw->thread_loop);
+ }
+ 
+ struct pw_registry *obs_pipewire_get_registry(obs_pipewire *obs_pw)
+diff --git a/plugins/linux-pipewire/pipewire.h b/plugins/linux-pipewire/pipewire.h
+index a4437f4..6436cc6 100644
+--- a/plugins/linux-pipewire/pipewire.h
++++ b/plugins/linux-pipewire/pipewire.h
+@@ -41,8 +41,8 @@ struct obs_pipewire_connect_stream_info {
+ 	} video;
+ };
+ 
+-obs_pipewire *obs_pipewire_connect_fd(int pipewire_fd, const struct pw_registry_events *registry_events,
+-				      void *user_data);
++obs_pipewire *obs_pipewire_connect_fd(int pipewire_fd);
++void obs_pipewire_watch_registry(obs_pipewire *obs_pw, const struct pw_registry_events *events, void *data);
+ struct pw_registry *obs_pipewire_get_registry(obs_pipewire *obs_pw);
+ void obs_pipewire_roundtrip(obs_pipewire *obs_pw);
+ void obs_pipewire_destroy(obs_pipewire *obs_pw);
+diff --git a/plugins/linux-pipewire/portal.c b/plugins/linux-pipewire/portal.c
+index b904123..f03ce53 100644
+--- a/plugins/linux-pipewire/portal.c
++++ b/plugins/linux-pipewire/portal.c
+@@ -134,6 +134,7 @@ static void portal_signal_call_free(struct portal_signal_call *call)
+ 	if (call->cancelled_id > 0)
+ 		g_signal_handler_disconnect(call->cancellable, call->cancelled_id);
+ 
++	g_clear_object(&call->cancellable);
+ 	g_clear_pointer(&call->request_path, bfree);
+ 	bfree(call);
+ }
+diff --git a/plugins/linux-pipewire/screencast-portal.c b/plugins/linux-pipewire/screencast-portal.c
+index 2690aad..63296fc 100644
+--- a/plugins/linux-pipewire/screencast-portal.c
++++ b/plugins/linux-pipewire/screencast-portal.c
+@@ -178,7 +178,7 @@ static void on_pipewire_remote_opened_cb(GObject *source, GAsyncResult *res, voi
+ 		return;
+ 	}
+ 
+-	capture->obs_pw = obs_pipewire_connect_fd(pipewire_fd, NULL, NULL);
++	capture->obs_pw = obs_pipewire_connect_fd(pipewire_fd);
+ 
+ 	if (!capture->obs_pw)
+ 		return;
+@@ -217,7 +217,6 @@ static void on_start_response_received_cb(GVariant *parameters, void *user_data)
+ 	g_autoptr(GVariant) stream_properties = NULL;
+ 	g_autoptr(GVariant) streams = NULL;
+ 	g_autoptr(GVariant) result = NULL;
+-	GVariantIter iter;
+ 	uint32_t response;
+ 	size_t n_streams;
+ 
+@@ -228,29 +227,15 @@ static void on_start_response_received_cb(GVariant *parameters, void *user_data)
+ 		return;
+ 	}
+ 
+-	streams = g_variant_lookup_value(result, "streams", G_VARIANT_TYPE_ARRAY);
+-
+-	g_variant_iter_init(&iter, streams);
+-
+-	n_streams = g_variant_iter_n_children(&iter);
+-	if (n_streams != 1) {
+-		blog(LOG_WARNING, "[pipewire] Received more than one stream when only one was expected. "
+-				  "This is probably a bug in the desktop portal implementation you are "
+-				  "using.");
+-
+-		// The KDE Desktop portal implementation sometimes sends an invalid
+-		// response where more than one stream is attached, and only the
+-		// last one is the one we're looking for. This is the only known
+-		// buggy implementation, so let's at least try to make it work here.
+-		for (size_t i = 0; i < n_streams - 1; i++) {
+-			g_autoptr(GVariant) throwaway_properties = NULL;
+-			uint32_t throwaway_pipewire_node;
+-
+-			g_variant_iter_loop(&iter, "(u@a{sv})", &throwaway_pipewire_node, &throwaway_properties);
+-		}
++	streams = g_variant_lookup_value(result, "streams", G_VARIANT_TYPE("a(ua{sv})"));
++	if (!streams || g_variant_n_children(streams) == 0) {
++		blog(LOG_WARNING, "[pipewire] No screen was selected");
++		return;
+ 	}
+ 
+-	g_variant_iter_loop(&iter, "(u@a{sv})", &capture->pipewire_node, &stream_properties);
++	// Some portals return more than one stream. Keep the last selection.
++	n_streams = g_variant_n_children(streams);
++	g_variant_get_child(streams, n_streams - 1, "(u@a{sv})", &capture->pipewire_node, &stream_properties);
+ 
+ 	if (get_screencast_version() >= 4) {
+ 		g_autoptr(GVariant) restore_token = NULL;
+@@ -477,6 +462,9 @@ static bool reload_session_cb(obs_properties_t *properties, obs_property_t *prop
+ 
+ 	struct screencast_portal_capture *capture = data;
+ 
++	// A second picker must retire the first request before replacing its session.
++	g_cancellable_cancel(capture->cancellable);
++	g_clear_object(&capture->cancellable);
+ 	g_clear_pointer(&capture->restore_token, bfree);
+ 	g_clear_pointer(&capture->obs_pw_stream, obs_pipewire_stream_destroy);
+ 	g_clear_pointer(&capture->obs_pw, obs_pipewire_destroy);
+diff --git a/plugins/mac-avcapture/OBSAVCapture.h b/plugins/mac-avcapture/OBSAVCapture.h
+index a414557..260cd37 100644
+--- a/plugins/mac-avcapture/OBSAVCapture.h
++++ b/plugins/mac-avcapture/OBSAVCapture.h
+@@ -99,6 +99,9 @@ typedef struct av_capture_info {
+ 
+ #pragma mark - Capture Session Handling
+ 
+++ (BOOL)canDiscoverDevices;
+++ (BOOL)canCaptureDevice:(AVCaptureDevice *)device;
++
+ /// Creates a new [AVCaptureSession](https://developer.apple.com/documentation/avfoundation/avcapturesession?language=objc) for the device configured in the ``OBSAVCapture`` instance.
+ /// - Parameters:
+ ///   - error: Optional pointer to a valid [NSError](https://developer.apple.com/documentation/foundation/nserror?language=objc) instance to retain possible errors that occurred
+diff --git a/plugins/mac-avcapture/OBSAVCapture.m b/plugins/mac-avcapture/OBSAVCapture.m
+index 7ad8854..4d5913c 100644
+--- a/plugins/mac-avcapture/OBSAVCapture.m
++++ b/plugins/mac-avcapture/OBSAVCapture.m
+@@ -190,11 +190,27 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
+     return YES;
+ }
+ 
++// Saved devices and reconnects must never ask macOS for a new grant.
+++ (BOOL)canDiscoverDevices
++{
++    return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo] == AVAuthorizationStatusAuthorized;
++}
++
+++ (BOOL)canCaptureDevice:(AVCaptureDevice *)device
++{
++    if (!device || ![self canDiscoverDevices])
++        return NO;
++
++    BOOL audio = [device hasMediaType:AVMediaTypeAudio] || [device hasMediaType:AVMediaTypeMuxed];
++    return !audio || [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized;
++}
++
+ - (BOOL)switchCaptureDevice:(NSString *)uuid withError:(NSError *__autoreleasing *)error
+ {
+-    AVCaptureDevice *device = [AVCaptureDevice deviceWithUniqueID:uuid];
++    BOOL authorized = [OBSAVCapture canDiscoverDevices];
++    AVCaptureDevice *device = authorized ? [AVCaptureDevice deviceWithUniqueID:uuid] : nil;
+ 
+-    if (self.deviceInput.device || !device) {
++    if (self.deviceInput.device) {
+         [self stopCaptureSession];
+         [self.session removeInput:self.deviceInput];
+ 
+@@ -204,6 +220,12 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
+         self.presetFormat = nil;
+     }
+ 
++    if (!authorized || (device && ![OBSAVCapture canCaptureDevice:device])) {
++        self.deviceUUID = nil;
++        obs_source_set_audio_active(self.captureInfo->source, false);
++        return NO;
++    }
++
+     if (!device) {
+         if (uuid.length < 1) {
+             [self AVCaptureLog:LOG_INFO withFormat:@"No device selected"];
+@@ -313,7 +335,7 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
+ 
+ - (void)startCaptureSession
+ {
+-    if (!self.session.running) {
++    if (!self.session.running && [OBSAVCapture canCaptureDevice:self.deviceInput.device]) {
+         [self.session startRunning];
+     }
+ }
+@@ -325,18 +347,19 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
+     }
+ 
+     if (self.captureInfo->isFastPath) {
++        obs_enter_graphics();
+         if (self.captureInfo->texture) {
+-            obs_enter_graphics();
+             gs_texture_destroy(self.captureInfo->texture);
+-            obs_leave_graphics();
+-
+             self.captureInfo->texture = NULL;
+         }
+ 
+-        if (self.captureInfo->currentSurface) {
+-            IOSurfaceDecrementUseCount(self.captureInfo->currentSurface);
+-            CFRelease(self.captureInfo->currentSurface);
+-            self.captureInfo->currentSurface = NULL;
++        pthread_mutex_lock(&self.captureInfo->mutex);
++        IOSurfaceRef pending = self.captureInfo->currentSurface;
++        self.captureInfo->currentSurface = NULL;
++        pthread_mutex_unlock(&self.captureInfo->mutex);
++        if (pending) {
++            IOSurfaceDecrementUseCount(pending);
++            CFRelease(pending);
+         }
+ 
+         if (self.captureInfo->previousSurface) {
+@@ -344,6 +367,7 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
+             CFRelease(self.captureInfo->previousSurface);
+             self.captureInfo->previousSurface = NULL;
+         }
++        obs_leave_graphics();
+     } else {
+         if (self.captureInfo->source) {
+             obs_source_output_video(self.captureInfo->source, NULL);
+@@ -614,12 +638,14 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
+ 
+     BOOL updateSession = YES;
+ 
+-    if (![self.deviceUUID isEqualToString:newDeviceUUID]) {
++    if (![self.deviceUUID isEqualToString:newDeviceUUID] ||
++        ![OBSAVCapture canCaptureDevice:self.deviceInput.device]) {
+         if (![self switchCaptureDevice:newDeviceUUID withError:error]) {
+             obs_source_update_properties(self.captureInfo->source);
+             return NO;
+         }
+-    } else if (self.isPresetBased && isPresetEnabled && [presetName isEqualToString:self.session.sessionPreset]) {
++    } else if (self.session.running && self.isPresetBased && isPresetEnabled &&
++               [presetName isEqualToString:self.session.sessionPreset]) {
+         updateSession = NO;
+     }
+ 
+@@ -1151,7 +1177,7 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
+     [self AVCaptureLog:LOG_INFO
+             withFormat:@"Received connect event for device '%@' (UUID %@)", device.localizedName, device.uniqueID];
+ 
+-    if (![[device uniqueID] isEqualTo:self.deviceUUID]) {
++    if (![[device uniqueID] isEqualTo:self.deviceUUID] || ![OBSAVCapture canCaptureDevice:device]) {
+         return;
+     }
+ 
+diff --git a/plugins/mac-avcapture/plugin-main.m b/plugins/mac-avcapture/plugin-main.m
+index a2fd7bf..3bf9973 100644
+--- a/plugins/mac-avcapture/plugin-main.m
++++ b/plugins/mac-avcapture/plugin-main.m
+@@ -49,6 +49,8 @@ static void *av_fast_capture_create(obs_data_t *settings, obs_source_t *source)
+         return NULL;
+     }
+ 
++    // Muxed devices deliver audio through the same callback as regular cameras.
++    capture_info->audioFrame = bzalloc(sizeof(OBSAVCaptureAudioFrame));
+     pthread_mutex_init(&capture_info->mutex, NULL);
+ 
+     OBSAVCapture *capture = [[OBSAVCapture alloc] initWithCaptureInfo:capture_info];
+@@ -85,6 +87,9 @@ static void av_fast_capture_set_defaults(obs_data_t *settings)
+ 
+ static obs_properties_t *av_capture_properties(void *av_capture)
+ {
++    if (![OBSAVCapture canDiscoverDevices])
++        return obs_properties_create();
++
+     OBSAVCapture *capture = (__bridge OBSAVCapture *) (av_capture);
+     OBSAVCaptureInfo *capture_info = capture.captureInfo;
+     AVCaptureDevice *device = capture.deviceInput.device;
+@@ -142,41 +147,29 @@ static void av_capture_update(void *av_capture, obs_data_t *settings)
+     [capture updateSessionwithError:NULL];
+ }
+ 
+-static void av_fast_capture_tick(void *av_capture, float seconds __unused)
++// The graphics context serializes visible ticks and explicit previews of hidden sources.
++static void av_fast_capture_bind_frame(OBSAVCaptureInfo *capture_info)
+ {
+-    OBSAVCapture *capture = (__bridge OBSAVCapture *) (av_capture);
+-    OBSAVCaptureInfo *capture_info = capture.captureInfo;
+-
+-    if (!capture_info->currentSurface) {
+-        return;
+-    }
+-
+-    if (!obs_source_showing(capture_info->source)) {
+-        return;
+-    }
+-
+-    IOSurfaceRef previousSurface = capture_info->previousSurface;
+-
+     if (pthread_mutex_lock(&capture_info->mutex)) {
+         return;
+     }
+-
+-    capture_info->previousSurface = capture_info->currentSurface;
++    IOSurfaceRef frame = capture_info->currentSurface;
+     capture_info->currentSurface = NULL;
+     pthread_mutex_unlock(&capture_info->mutex);
+ 
+-    if (previousSurface == capture_info->previousSurface) {
++    if (!frame) {
+         return;
+     }
+ 
+-    if (capture_info->previousSurface) {
+-        obs_enter_graphics();
+-        if (capture_info->texture) {
+-            gs_texture_rebind_iosurface(capture_info->texture, capture_info->previousSurface);
+-        } else {
+-            capture_info->texture = gs_texture_create_from_iosurface(capture_info->previousSurface);
+-        }
+-        obs_leave_graphics();
++    IOSurfaceRef previousSurface = capture_info->previousSurface;
++    capture_info->previousSurface = frame;
++    if (capture_info->texture && previousSurface != frame &&
++        !gs_texture_rebind_iosurface(capture_info->texture, frame)) {
++        gs_texture_destroy(capture_info->texture);
++        capture_info->texture = NULL;
++    }
++    if (!capture_info->texture) {
++        capture_info->texture = gs_texture_create_from_iosurface(frame);
+     }
+ 
+     if (previousSurface) {
+@@ -185,11 +178,28 @@ static void av_fast_capture_tick(void *av_capture, float seconds __unused)
+     }
+ }
+ 
++static void av_fast_capture_tick(void *av_capture, float seconds __unused)
++{
++    OBSAVCapture *capture = (__bridge OBSAVCapture *) (av_capture);
++    OBSAVCaptureInfo *capture_info = capture.captureInfo;
++
++    if (!obs_source_showing(capture_info->source)) {
++        return;
++    }
++
++    obs_enter_graphics();
++    av_fast_capture_bind_frame(capture_info);
++    obs_leave_graphics();
++}
++
+ static void av_fast_capture_render(void *av_capture, gs_effect_t *effect __unused)
+ {
+     OBSAVCapture *capture = (__bridge OBSAVCapture *) (av_capture);
+     OBSAVCaptureInfo *capture_info = capture.captureInfo;
+ 
++    if (!obs_source_showing(capture_info->source)) {
++        av_fast_capture_bind_frame(capture_info);
++    }
+     if (!capture_info->texture) {
+         return;
+     }
+diff --git a/plugins/mac-avcapture/plugin-properties.m b/plugins/mac-avcapture/plugin-properties.m
+index 2c55be8..65df590 100644
+--- a/plugins/mac-avcapture/plugin-properties.m
++++ b/plugins/mac-avcapture/plugin-properties.m
+@@ -247,16 +247,14 @@ bool properties_update_device(OBSAVCapture *capture __unused, obs_property_t *pr
+         [AVCaptureDeviceDiscoverySession discoverySessionWithDeviceTypes:deviceTypes mediaType:AVMediaTypeMuxed
+                                                                 position:AVCaptureDevicePositionUnspecified];
+ 
+-    for (AVCaptureDevice *device in [videoDiscoverySession devices]) {
+-        obs_property_list_add_string(property, device.localizedName.UTF8String, device.uniqueID.UTF8String);
+-
+-        if (!isDeviceFound && [currentDeviceUUID isEqualToString:device.uniqueID]) {
+-            isDeviceFound = YES;
+-        }
+-    }
+-
+-    for (AVCaptureDevice *device in [muxedDiscoverySession devices]) {
+-        obs_property_list_add_string(property, device.localizedName.UTF8String, device.uniqueID.UTF8String);
++    NSArray *devices = [videoDiscoverySession.devices arrayByAddingObjectsFromArray:muxedDiscoverySession.devices];
++    for (AVCaptureDevice *device in devices) {
++        BOOL allowed = [OBSAVCapture canCaptureDevice:device];
++        NSString *label = allowed ? device.localizedName :
++            [device.localizedName stringByAppendingString:@" (allow microphone access)"];
++        size_t index = obs_property_list_add_string(property, label.UTF8String, device.uniqueID.UTF8String);
++        if (!allowed)
++            obs_property_list_item_disable(property, index, true);
+ 
+         if (!isDeviceFound && [currentDeviceUUID isEqualToString:device.uniqueID]) {
+             isDeviceFound = YES;
+diff --git a/plugins/mac-capture/CMakeLists.txt b/plugins/mac-capture/CMakeLists.txt
+index 31d896a..40c39d8 100644
+--- a/plugins/mac-capture/CMakeLists.txt
++++ b/plugins/mac-capture/CMakeLists.txt
+@@ -25,6 +25,7 @@ target_link_libraries(
+   PRIVATE
+     OBS::libobs
+     "$<LINK_LIBRARY:FRAMEWORK,AudioUnit.framework>"
++    "$<LINK_LIBRARY:FRAMEWORK,AVFoundation.framework>"
+     "$<LINK_LIBRARY:FRAMEWORK,Cocoa.framework>"
+     "$<LINK_LIBRARY:FRAMEWORK,CoreAudio.framework>"
+     "$<LINK_LIBRARY:FRAMEWORK,CoreFoundation.framework>"
+diff --git a/plugins/mac-capture/audio-device-enum.h b/plugins/mac-capture/audio-device-enum.h
+index 6ff234e..ff891e5 100644
+--- a/plugins/mac-capture/audio-device-enum.h
++++ b/plugins/mac-capture/audio-device-enum.h
+@@ -1,8 +1,11 @@
+ #pragma once
+ 
++#include <CoreAudio/CoreAudio.h>
+ #include <util/darray.h>
+ #include <util/dstr.h>
+ 
++bool mac_input_authorized(void);
++
+ struct device_item {
+ 	struct dstr name, value;
+ };
+diff --git a/plugins/mac-capture/mac-audio.c b/plugins/mac-capture/mac-audio.c
+index 9e6111a..55e245c 100644
+--- a/plugins/mac-capture/mac-audio.c
++++ b/plugins/mac-capture/mac-audio.c
+@@ -457,7 +457,7 @@ static void *reconnect_thread(void *param)
+ 	ca->reconnecting = true;
+ 
+ 	while (os_event_timedwait(ca->exit_event, ca->retry_time) == ETIMEDOUT) {
+-		if (coreaudio_init(ca))
++		if ((ca->input && !mac_input_authorized()) || coreaudio_init(ca))
+ 			break;
+ 	}
+ 
+@@ -693,6 +693,10 @@ fail:
+ 
+ static void coreaudio_try_init(struct coreaudio_data *ca)
+ {
++	// Leave a restored input idle until the operator explicitly retries it.
++	if (ca->input && !mac_input_authorized())
++		return;
++
+ 	if (!coreaudio_init(ca)) {
+ 		blog(LOG_INFO,
+ 		     "coreaudio: failed to find device "
+@@ -993,6 +997,8 @@ static obs_properties_t *coreaudio_properties(bool input, void *data)
+ 	property =
+ 		obs_properties_add_list(props, "device_id", TEXT_DEVICE, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+ 
++	if (input && !mac_input_authorized())
++		return props;
+ 	coreaudio_enum_devices(&devices, input);
+ 
+ 	if (devices.items.num)
+diff --git a/plugins/mac-capture/mac-sck-audio-capture.m b/plugins/mac-capture/mac-sck-audio-capture.m
+index 8ccb5dc..6f9718f 100644
+--- a/plugins/mac-capture/mac-sck-audio-capture.m
++++ b/plugins/mac-capture/mac-sck-audio-capture.m
+@@ -27,6 +27,7 @@ API_AVAILABLE(macos(13.0)) static void destroy_audio_screen_stream(struct screen
+     }
+ 
+     os_event_destroy(sc->stream_start_completed);
++    sc->stream_start_completed = NULL;
+ }
+ 
+ API_AVAILABLE(macos(13.0)) static void sck_audio_capture_destroy(void *data)
+@@ -38,7 +39,7 @@ API_AVAILABLE(macos(13.0)) static void sck_audio_capture_destroy(void *data)
+ 
+     destroy_audio_screen_stream(sc);
+ 
+-    if (sc->shareable_content) {
++    if (sc->shareable_content_available) {
+         os_sem_wait(sc->shareable_content_available);
+         [sc->shareable_content release];
+         os_sem_destroy(sc->shareable_content_available);
+@@ -58,12 +59,19 @@ API_AVAILABLE(macos(13.0)) static bool init_audio_screen_stream(struct screen_ca
+ {
+     SCContentFilter *content_filter;
+     if (sc->capture_failed) {
++        // Desktop audio has no picker to refresh a previously denied list.
++        screen_capture_build_content_list(sc, sc->audio_capture_type == ScreenCaptureAudioDesktopStream);
+         sc->capture_failed = false;
+         obs_source_update_properties(sc->source);
+     }
+ 
+     sc->stream_properties = [[SCStreamConfiguration alloc] init];
+     os_sem_wait(sc->shareable_content_available);
++    if (!sc->shareable_content || !CGPreflightScreenCaptureAccess()) {
++        os_sem_post(sc->shareable_content_available);
++        sc->capture_failed = true;
++        return true; // Keep the saved source idle and editable.
++    }
+ 
+     SCDisplayRef (^get_target_display)(void) = ^SCDisplayRef {
+         for (SCDisplay *display in sc->shareable_content.displays) {
+@@ -74,16 +82,20 @@ API_AVAILABLE(macos(13.0)) static bool init_audio_screen_stream(struct screen_ca
+         return nil;
+     };
+ 
++    SCDisplay *target_display = get_target_display();
++    if (!target_display) {
++        os_sem_post(sc->shareable_content_available);
++        sc->capture_failed = true;
++        return true;
++    }
+     switch (sc->audio_capture_type) {
+         case ScreenCaptureAudioDesktopStream: {
+-            SCDisplay *target_display = get_target_display();
+ 
+             NSArray *empty = [[NSArray alloc] init];
+             content_filter = [[SCContentFilter alloc] initWithDisplay:target_display excludingWindows:empty];
+             [empty release];
+         } break;
+         case ScreenCaptureAudioApplicationStream: {
+-            SCDisplay *target_display = get_target_display();
+             SCRunningApplication *target_application = nil;
+             for (SCRunningApplication *application in sc->shareable_content.applications) {
+                 if ([application.bundleIdentifier isEqualToString:sc->application_id]) {
+@@ -91,6 +103,10 @@ API_AVAILABLE(macos(13.0)) static bool init_audio_screen_stream(struct screen_ca
+                     break;
+                 }
+             }
++            if (!target_application) {
++                os_sem_post(sc->shareable_content_available);
++                return true;
++            }
+             NSArray *target_application_array = [[NSArray alloc] initWithObjects:target_application, nil];
+ 
+             NSArray *empty = [[NSArray alloc] init];
+@@ -134,10 +150,10 @@ API_AVAILABLE(macos(13.0)) static bool init_audio_screen_stream(struct screen_ca
+     if (!did_add_output) {
+         MACCAP_ERR("init_audio_screen_stream: Failed to add video stream output with error %s\n",
+                    [[error localizedFailureReason] cStringUsingEncoding:NSUTF8StringEncoding]);
+-        [error release];
+         [sc->disp release];
+         sc->disp = NULL;
+-        return !did_add_output;
++        sc->capture_failed = true;
++        return true;
+     }
+ 
+     did_add_output = [sc->disp addStreamOutput:sc->capture_delegate type:SCStreamOutputTypeAudio sampleHandlerQueue:nil
+@@ -145,10 +161,10 @@ API_AVAILABLE(macos(13.0)) static bool init_audio_screen_stream(struct screen_ca
+     if (!did_add_output) {
+         MACCAP_ERR("init_audio_screen_stream: Failed to add audio stream output with error %s\n",
+                    [[error localizedFailureReason] cStringUsingEncoding:NSUTF8StringEncoding]);
+-        [error release];
+         [sc->disp release];
+         sc->disp = NULL;
+-        return !did_add_output;
++        sc->capture_failed = true;
++        return true;
+     }
+     os_event_init(&sc->stream_start_completed, OS_EVENT_TYPE_MANUAL);
+ 
+@@ -157,7 +173,7 @@ API_AVAILABLE(macos(13.0)) static bool init_audio_screen_stream(struct screen_ca
+         did_stream_start = (BOOL) (error2 == nil);
+         if (!did_stream_start) {
+             MACCAP_ERR("init_audio_screen_stream: Failed to start capture with error %s\n",
+-                       [[error localizedFailureReason] cStringUsingEncoding:NSUTF8StringEncoding]);
++                       [[error2 localizedFailureReason] cStringUsingEncoding:NSUTF8StringEncoding]);
+             // Clean up disp so it isn't stopped
+             [sc->disp release];
+             sc->disp = NULL;
+@@ -166,7 +182,10 @@ API_AVAILABLE(macos(13.0)) static bool init_audio_screen_stream(struct screen_ca
+     }];
+     os_event_wait(sc->stream_start_completed);
+ 
+-    return did_stream_start;
++    // A revoked grant can race startup. Keep the source available for retry.
++    if (!did_stream_start)
++        sc->capture_failed = true;
++    return true;
+ }
+ 
+ static void sck_audio_capture_defaults(obs_data_t *settings)
+@@ -259,13 +278,14 @@ API_AVAILABLE(macos(13.0)) static obs_properties_t *sck_audio_capture_properties
+     obs_property_list_add_int(capture_type, obs_module_text("DesktopAudioCapture"), 0);
+     obs_property_list_add_int(capture_type, obs_module_text("ApplicationAudioCapture"), 1);
+ 
+-    obs_property_set_modified_callback2(capture_type, audio_capture_method_changed, data);
++    if (sc)
++        obs_property_set_modified_callback2(capture_type, audio_capture_method_changed, data);
+ 
+     obs_property_t *app_list = obs_properties_add_list(props, "application", obs_module_text("Application"),
+                                                        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+     obs_property_t *reactivate =
+         obs_properties_add_button2(props, "reactivate_capture", obs_module_text("SCK.Restart"), reactivate_capture, sc);
+-    obs_property_set_enabled(reactivate, sc->capture_failed);
++    obs_property_set_enabled(reactivate, sc && sc->capture_failed);
+ 
+     if (sc) {
+         switch (sc->audio_capture_type) {
+diff --git a/plugins/mac-capture/mac-sck-common.m b/plugins/mac-capture/mac-sck-common.m
+index 6845093..5429be6 100644
+--- a/plugins/mac-capture/mac-sck-common.m
++++ b/plugins/mac-capture/mac-sck-common.m
+@@ -1,5 +1,13 @@
+ #include "mac-sck-common.h"
++#include "audio-device-enum.h"
+ #include <sys/sysctl.h>
++#import <AVFoundation/AVFoundation.h>
++
++// Restoring a saved source must not prompt. Only Stream3 can request access.
++bool mac_input_authorized(void)
++{
++    return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized;
++}
+ 
+ bool is_screen_capture_available(void)
+ {
+@@ -90,6 +98,12 @@ void screen_capture_build_content_list(struct screen_capture *sc, bool display_c
+ 
+     os_sem_wait(sc->shareable_content_available);
+     [sc->shareable_content release];
++    sc->shareable_content = nil;
++    // Property reads and saved sources can reach this path without a UI action.
++    if (!CGPreflightScreenCaptureAccess()) {
++        os_sem_post(sc->shareable_content_available);
++        return;
++    }
+     BOOL onScreenWindowsOnly = (display_capture) ? NO : !sc->show_hidden_windows;
+     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:onScreenWindowsOnly
+                                                  completionHandler:new_content_received];
+diff --git a/plugins/mac-capture/mac-sck-video-capture.m b/plugins/mac-capture/mac-sck-video-capture.m
+index 5b492d6..fd99bc5 100644
+--- a/plugins/mac-capture/mac-sck-video-capture.m
++++ b/plugins/mac-capture/mac-sck-video-capture.m
+@@ -40,6 +40,7 @@ API_AVAILABLE(macos(12.5)) static void destroy_screen_stream(struct screen_captu
+     }
+ 
+     os_event_destroy(sc->stream_start_completed);
++    sc->stream_start_completed = NULL;
+ }
+ 
+ API_AVAILABLE(macos(12.5)) static void sck_video_capture_destroy(void *data)
+@@ -55,7 +56,7 @@ API_AVAILABLE(macos(12.5)) static void sck_video_capture_destroy(void *data)
+ 
+     obs_leave_graphics();
+ 
+-    if (sc->shareable_content) {
++    if (sc->shareable_content_available) {
+         os_sem_wait(sc->shareable_content_available);
+         [sc->shareable_content release];
+         os_sem_destroy(sc->shareable_content_available);
+@@ -82,6 +83,11 @@ API_AVAILABLE(macos(12.5)) static bool init_screen_stream(struct screen_capture
+     sc->frame = CGRectZero;
+     sc->stream_properties = [[SCStreamConfiguration alloc] init];
+     os_sem_wait(sc->shareable_content_available);
++    if (!sc->shareable_content || !CGPreflightScreenCaptureAccess()) {
++        os_sem_post(sc->shareable_content_available);
++        sc->capture_failed = true;
++        return true; // Keep the saved source idle and editable.
++    }
+ 
+     SCDisplayRef (^get_target_display)(void) = ^SCDisplayRef {
+         for (SCDisplay *display in sc->shareable_content.displays) {
+@@ -111,15 +117,15 @@ API_AVAILABLE(macos(12.5)) static bool init_screen_stream(struct screen_capture
+                 return true;
+             }
+             if (sc->hide_obs) {
+-                SCRunningApplication *obsApp = nil;
+-                NSString *mainBundleIdentifier = [[NSBundle mainBundle] bundleIdentifier];
++                // Studio owns the visible windows. This plug-in runs in the separate capture engine.
++                NSMutableArray<SCRunningApplication *> *exclusions = [[NSMutableArray alloc] init];
++                NSString *engineIdentifier = [[NSBundle mainBundle] bundleIdentifier];
+                 for (SCRunningApplication *app in sc->shareable_content.applications) {
+-                    if ([app.bundleIdentifier isEqualToString:mainBundleIdentifier]) {
+-                        obsApp = app;
+-                        break;
++                    if ([app.bundleIdentifier isEqualToString:engineIdentifier] ||
++                        [app.bundleIdentifier isEqualToString:@"app.stream3.desktop"]) {
++                        [exclusions addObject:app];
+                     }
+                 }
+-                NSArray *exclusions = [[NSArray alloc] initWithObjects:obsApp, nil];
+                 NSArray *empty = [[NSArray alloc] init];
+                 content_filter = [[SCContentFilter alloc] initWithDisplay:target_display
+                                                     excludingApplications:exclusions
+@@ -177,6 +183,10 @@ API_AVAILABLE(macos(12.5)) static bool init_screen_stream(struct screen_capture
+                     break;
+                 }
+             }
++            if (!target_application) {
++                os_sem_post(sc->shareable_content_available);
++                return true;
++            }
+             NSArray *target_application_array = [[NSArray alloc] initWithObjects:target_application, nil];
+             NSArray *empty_array = [[NSArray alloc] init];
+             content_filter = [[SCContentFilter alloc] initWithDisplay:target_display
+@@ -238,8 +248,8 @@ API_AVAILABLE(macos(12.5)) static bool init_screen_stream(struct screen_capture
+     if (!did_add_output) {
+         MACCAP_ERR("init_screen_stream: Failed to add stream output with error %s\n",
+                    [[addStreamOutputError localizedFailureReason] cStringUsingEncoding:NSUTF8StringEncoding]);
+-        [addStreamOutputError release];
+-        return !did_add_output;
++        sc->capture_failed = true;
++        return true;
+     }
+ 
+     if (@available(macOS 13.0, *)) {
+@@ -249,8 +259,8 @@ API_AVAILABLE(macos(12.5)) static bool init_screen_stream(struct screen_capture
+         if (!did_add_output) {
+             MACCAP_ERR("init_screen_stream: Failed to add audio stream output with error %s\n",
+                        [[addStreamOutputError localizedFailureReason] cStringUsingEncoding:NSUTF8StringEncoding]);
+-            [addStreamOutputError release];
+-            return !did_add_output;
++            sc->capture_failed = true;
++            return true;
+         }
+     }
+     os_event_init(&sc->stream_start_completed, OS_EVENT_TYPE_MANUAL);
+@@ -269,7 +279,10 @@ API_AVAILABLE(macos(12.5)) static bool init_screen_stream(struct screen_capture
+     }];
+     os_event_wait(sc->stream_start_completed);
+ 
+-    return did_stream_start;
++    // A revoked grant can race startup. Keep the source available for retry.
++    if (!did_stream_start)
++        sc->capture_failed = true;
++    return true;
+ }
+ 
+ API_AVAILABLE(macos(12.5)) static void *sck_video_capture_create(obs_data_t *settings, obs_source_t *source)
+@@ -317,42 +330,52 @@ fail:
+     return NULL;
+ }
+ 
+-API_AVAILABLE(macos(12.5)) static void sck_video_capture_tick(void *data, float seconds __unused)
++// The graphics context serializes visible ticks and explicit previews of hidden sources.
++API_AVAILABLE(macos(12.5)) static void sck_video_capture_bind_frame(struct screen_capture *sc)
+ {
+-    struct screen_capture *sc = data;
+-
+-    if (!sc->current)
+-        return;
+-    if (!obs_source_showing(sc->source))
+-        return;
+-
+-    IOSurfaceRef prev_prev = sc->prev;
+     if (pthread_mutex_lock(&sc->mutex))
+         return;
+-    sc->prev = sc->current;
++    IOSurfaceRef frame = sc->current;
+     sc->current = NULL;
+     pthread_mutex_unlock(&sc->mutex);
+ 
+-    if (prev_prev == sc->prev)
++    if (!frame)
+         return;
+ 
+-    obs_enter_graphics();
+-    if (sc->tex)
+-        gs_texture_rebind_iosurface(sc->tex, sc->prev);
+-    else
+-        sc->tex = gs_texture_create_from_iosurface(sc->prev);
+-    obs_leave_graphics();
++    IOSurfaceRef previous = sc->prev;
++    sc->prev = frame;
++    if (sc->tex && previous != frame && !gs_texture_rebind_iosurface(sc->tex, frame)) {
++        gs_texture_destroy(sc->tex);
++        sc->tex = NULL;
++    }
++    if (!sc->tex)
++        sc->tex = gs_texture_create_from_iosurface(frame);
+ 
+-    if (prev_prev) {
+-        IOSurfaceDecrementUseCount(prev_prev);
+-        CFRelease(prev_prev);
++    if (previous) {
++        IOSurfaceDecrementUseCount(previous);
++        CFRelease(previous);
+     }
+ }
+ 
++API_AVAILABLE(macos(12.5)) static void sck_video_capture_tick(void *data, float seconds __unused)
++{
++    struct screen_capture *sc = data;
++    if (!obs_source_showing(sc->source))
++        return;
++
++    obs_enter_graphics();
++    sck_video_capture_bind_frame(sc);
++    obs_leave_graphics();
++}
++
+ API_AVAILABLE(macos(12.5)) static void sck_video_capture_render(void *data, gs_effect_t *effect __unused)
+ {
+     struct screen_capture *sc = data;
+ 
++    if (sc->capture_failed)
++        return;
++    if (!obs_source_showing(sc->source))
++        sck_video_capture_bind_frame(sc);
+     if (!sc->tex)
+         return;
+ 
+@@ -422,7 +445,7 @@ API_AVAILABLE(macos(12.5)) static void sck_video_capture_update(void *data, obs_
+     bool show_empty_names = obs_data_get_bool(settings, "show_empty_names");
+     bool show_hidden_windows = obs_data_get_bool(settings, "show_hidden_windows");
+ 
+-    if (capture_type == sc->capture_type) {
++    if (sc->disp && !sc->capture_failed && capture_type == sc->capture_type) {
+         switch (sc->capture_type) {
+             case ScreenCaptureDisplayStream: {
+                 if (sc->display == display && sc->hide_cursor != show_cursor && sc->hide_obs == hide_obs) {
+@@ -526,7 +549,7 @@ static bool content_settings_changed(void *data, obs_properties_t *props, obs_pr
+ 
+     sc->show_empty_names = obs_data_get_bool(settings, "show_empty_names");
+     sc->show_hidden_windows = obs_data_get_bool(settings, "show_hidden_windows");
+-    sc->hide_obs = obs_data_get_bool(settings, "hide_obs");
++    // Only stream creation and update may change the applied display exclusion.
+ 
+     screen_capture_build_content_list(sc, capture_type_id == ScreenCaptureDisplayStream);
+     build_display_list(sc, props);
+@@ -587,7 +610,7 @@ API_AVAILABLE(macos(12.5)) static obs_properties_t *sck_video_capture_properties
+     obs_property_t *hide_obs = obs_properties_add_bool(props, "hide_obs", obs_module_text("DisplayCapture.HideOBS"));
+     obs_property_t *reactivate =
+         obs_properties_add_button2(props, "reactivate_capture", obs_module_text("SCK.Restart"), reactivate_capture, sc);
+-    obs_property_set_enabled(reactivate, sc->capture_failed);
++    obs_property_set_enabled(reactivate, sc && sc->capture_failed);
+ 
+     if (sc) {
+         obs_property_set_modified_callback2(capture_type, content_settings_changed, sc);
+diff --git a/plugins/obs-ffmpeg/obs-ffmpeg-source.c b/plugins/obs-ffmpeg/obs-ffmpeg-source.c
+index 2624115..e03bc9f 100644
+--- a/plugins/obs-ffmpeg/obs-ffmpeg-source.c
++++ b/plugins/obs-ffmpeg/obs-ffmpeg-source.c
+@@ -429,6 +429,11 @@ static void ffmpeg_source_update(void *data, obs_data_t *settings)
+ 	stop_reconnect_thread(s);
+ 
+ 	is_hw_decoding = obs_data_get_bool(settings, "hw_decode");
++#if defined(__APPLE__) && defined(__arm64__)
++	/* Prefer VideoToolbox for local playback. A saved software choice wins. */
++	if (is_local_file && !obs_data_has_user_value(settings, "hw_decode"))
++		is_hw_decoding = true;
++#endif
+ 	range = obs_data_get_int(settings, "color_range");
+ 	speed_percent = (int)obs_data_get_int(settings, "speed_percent");
+ 	if (speed_percent < 1 || speed_percent > 200)
+diff --git a/plugins/obs-outputs/librtmp/rtmp.c b/plugins/obs-outputs/librtmp/rtmp.c
+index 1898558..0e03050 100644
+--- a/plugins/obs-outputs/librtmp/rtmp.c
++++ b/plugins/obs-outputs/librtmp/rtmp.c
+@@ -881,6 +881,8 @@ RTMP_Connect0(RTMP *r, SOCKET socket_fd)
+     r->m_fDuration = 0.0;
+ 
+     r->m_sb.sb_socket = socket_fd;
++    if (r->m_sb.socket_changed && !r->m_sb.socket_changed(r->m_sb.socket_param, socket_fd))
++        return FALSE;
+ 
+     if (r->m_sb.sb_socket != INVALID_SOCKET)
+     {
+@@ -4545,7 +4547,13 @@ RTMPSockBuf_Close(RTMPSockBuf *sb)
+     }
+ #endif
+     if (sb->sb_socket != INVALID_SOCKET)
+-        return closesocket(sb->sb_socket);
++    {
++        SOCKET fd = sb->sb_socket;
++        if (sb->socket_changed)
++            sb->socket_changed(sb->socket_param, INVALID_SOCKET);
++        sb->sb_socket = INVALID_SOCKET;
++        return closesocket(fd);
++    }
+     return 0;
+ }
+ 
+diff --git a/plugins/obs-outputs/librtmp/rtmp.h b/plugins/obs-outputs/librtmp/rtmp.h
+index c1b8d90..783ed6a 100644
+--- a/plugins/obs-outputs/librtmp/rtmp.h
++++ b/plugins/obs-outputs/librtmp/rtmp.h
+@@ -268,6 +268,9 @@ extern "C"
+     {
+         struct sockaddr_storage sb_addr; /* address of remote */
+         SOCKET sb_socket;
++        /* Publish the socket only while the output can cancel the handshake. */
++        int (*socket_changed)(void *, SOCKET);
++        void *socket_param;
+         int sb_size;		/* number of unprocessed bytes in buffer */
+         char *sb_start;		/* pointer into sb_pBuffer of next byte to process */
+         char sb_buf[RTMP_BUFFER_CACHE_SIZE];	/* data read from socket */
+diff --git a/plugins/obs-outputs/rtmp-stream.c b/plugins/obs-outputs/rtmp-stream.c
+index 12469f6..65f0b13 100644
+--- a/plugins/obs-outputs/rtmp-stream.c
++++ b/plugins/obs-outputs/rtmp-stream.c
+@@ -85,9 +85,34 @@ static inline bool stopping(struct rtmp_stream *stream)
+ 	return os_event_try(stream->stop_event) != EAGAIN;
+ }
+ 
+-static inline bool connecting(struct rtmp_stream *stream)
++/* The connector owns close. Stop can interrupt a blocked TLS or RTMP read
++ * only while the socket is published under the same lock as unpublication. */
++static int handshake_socket(void *data, SOCKET fd)
+ {
+-	return os_atomic_load_bool(&stream->connecting);
++	struct rtmp_stream *stream = data;
++	pthread_mutex_lock(&stream->connect_mutex);
++	stream->handshake_socket = fd;
++	bool cancelled = stream->cancelled;
++	pthread_mutex_unlock(&stream->connect_mutex);
++	return !cancelled;
++}
++
++static bool cancel_connect(struct rtmp_stream *stream)
++{
++	pthread_mutex_lock(&stream->connect_mutex);
++	bool pending = stream->connecting;
++	if (pending) {
++		stream->cancelled = true;
++		if (stream->handshake_socket != (SOCKET)-1) {
++#ifdef _WIN32
++			shutdown(stream->handshake_socket, SD_BOTH);
++#else
++			shutdown(stream->handshake_socket, SHUT_RDWR);
++#endif
++		}
++	}
++	pthread_mutex_unlock(&stream->connect_mutex);
++	return pending;
+ }
+ 
+ static inline bool active(struct rtmp_stream *stream)
+@@ -100,26 +125,31 @@ static inline bool disconnected(struct rtmp_stream *stream)
+ 	return os_atomic_load_bool(&stream->disconnected);
+ }
+ 
+-static void rtmp_stream_destroy(void *data)
++/* Only a subsequent start or destruction reaps workers. In particular,
++ * neither worker can detach itself while another thread is joining it. */
++static void join_workers(struct rtmp_stream *stream)
+ {
+-	struct rtmp_stream *stream = data;
+-
+-	if (stopping(stream) && !connecting(stream)) {
++	if (stream->connect_joinable) {
++		pthread_join(stream->connect_thread, NULL);
++		stream->connect_joinable = false;
++	}
++	if (stream->send_joinable) {
+ 		pthread_join(stream->send_thread, NULL);
++		stream->send_joinable = false;
++	}
++}
+ 
+-	} else if (connecting(stream) || active(stream)) {
+-		if (stream->connecting)
+-			pthread_join(stream->connect_thread, NULL);
++static void rtmp_stream_destroy(void *data)
++{
++	struct rtmp_stream *stream = data;
+ 
++	if (!cancel_connect(stream) && active(stream)) {
+ 		stream->stop_ts = 0;
+ 		os_event_signal(stream->stop_event);
+-
+-		if (active(stream)) {
+-			os_sem_post(stream->send_sem);
+-			obs_output_end_data_capture(stream->output);
+-			pthread_join(stream->send_thread, NULL);
+-		}
++		os_sem_post(stream->send_sem);
+ 	}
++	join_workers(stream);
++	pthread_mutex_destroy(&stream->connect_mutex);
+ 
+ 	RTMP_TLS_Free(&stream->rtmp);
+ 	free_packets(stream);
+@@ -155,6 +185,12 @@ static void *rtmp_stream_create(obs_data_t *settings, obs_output_t *output)
+ {
+ 	struct rtmp_stream *stream = bzalloc(sizeof(struct rtmp_stream));
+ 	stream->output = output;
++	stream->handshake_socket = (SOCKET)-1;
++	stream->rtmp.m_sb.sb_socket = (SOCKET)-1;
++	if (pthread_mutex_init(&stream->connect_mutex, NULL) != 0) {
++		bfree(stream);
++		return NULL;
++	}
+ 	pthread_mutex_init_value(&stream->packets_mutex);
+ 
+ 	RTMP_LogSetCallback(log_rtmp);
+@@ -207,8 +243,10 @@ static void rtmp_stream_stop(void *data, uint64_t ts)
+ 	if (stopping(stream) && ts != 0)
+ 		return;
+ 
+-	if (connecting(stream))
+-		pthread_join(stream->connect_thread, NULL);
++	/* The connector acknowledges cancellation after leaving network code.
++	 * Never wait for DNS, TCP or a peer handshake on the control thread. */
++	if (cancel_connect(stream))
++		return;
+ 
+ 	stream->stop_ts = ts / 1000ULL;
+ 
+@@ -731,7 +769,6 @@ static void *send_thread(void *data)
+ 	}
+ 
+ 	if (!stopping(stream)) {
+-		pthread_detach(stream->send_thread);
+ 		obs_output_signal_stop(stream->output, OBS_OUTPUT_DISCONNECTED);
+ 	} else if (encode_error) {
+ 		obs_output_signal_stop(stream->output, OBS_OUTPUT_ENCODE_ERROR);
+@@ -980,14 +1017,8 @@ static int init_send(struct rtmp_stream *stream)
+ 	int ret;
+ 	obs_output_t *context = stream->output;
+ 
+-	reset_semaphore(stream);
+-
+-	ret = pthread_create(&stream->send_thread, NULL, send_thread, stream);
+-	if (ret != 0) {
+-		RTMP_Close(&stream->rtmp);
+-		warn("Failed to create send thread");
++	if (!reset_semaphore(stream))
+ 		return OBS_OUTPUT_ERROR;
+-	}
+ 
+ 	if (stream->new_socket_loop) {
+ 		int one = 1;
+@@ -1065,7 +1096,6 @@ static int init_send(struct rtmp_stream *stream)
+ 		ret = pthread_create(&stream->socket_thread, NULL, socket_thread_windows, stream);
+ 
+ 		if (ret != 0) {
+-			RTMP_Close(&stream->rtmp);
+ 			warn("Failed to create socket thread");
+ 			return OBS_OUTPUT_ERROR;
+ 		}
+@@ -1077,14 +1107,21 @@ static int init_send(struct rtmp_stream *stream)
+ #endif
+ 	}
+ 
+-	os_atomic_set_bool(&stream->active, true);
+-
+-	if (!send_meta_data(stream)) {
+-		warn("Disconnected while attempting to send metadata");
+-		set_output_error(stream);
+-		return OBS_OUTPUT_DISCONNECTED;
++	ret = pthread_create(&stream->send_thread, NULL, send_thread, stream);
++	if (ret != 0) {
++		if (stream->socket_thread_active) {
++			os_event_signal(stream->send_thread_signaled_exit);
++			os_event_signal(stream->buffer_has_data_event);
++			pthread_join(stream->socket_thread, NULL);
++			stream->socket_thread_active = false;
++			stream->rtmp.m_bCustomSend = false;
++		}
++		warn("Failed to create send thread");
++		return OBS_OUTPUT_ERROR;
+ 	}
+ 
++	stream->send_joinable = true;
++	os_atomic_set_bool(&stream->active, true);
+ 	obs_output_begin_data_capture(stream->output, 0);
+ 
+ 	return OBS_OUTPUT_SUCCESS;
+@@ -1175,6 +1212,8 @@ static int try_connect(struct rtmp_stream *stream)
+ 	RTMP_TLS_Free(&stream->rtmp);
+ 
+ 	RTMP_Init(&stream->rtmp);
++	stream->rtmp.m_sb.socket_changed = handshake_socket;
++	stream->rtmp.m_sb.socket_param = stream;
+ 
+ 	if (!RTMP_SetupURL(&stream->rtmp, stream->path.array))
+ 		return OBS_OUTPUT_BAD_PATH;
+@@ -1226,7 +1265,13 @@ static int try_connect(struct rtmp_stream *stream)
+ 	netif_addr_to_str(&stream->rtmp.m_sb.sb_addr, ip_address, INET6_ADDRSTRLEN);
+ 	info("Connection to %s (%s) successful", stream->path.array, ip_address);
+ 
+-	return init_send(stream);
++	/* Finish network I/O before committing to the sender. */
++	if (!send_meta_data(stream)) {
++		warn("Disconnected while attempting to send metadata");
++		set_output_error(stream);
++		return OBS_OUTPUT_DISCONNECTED;
++	}
++	return OBS_OUTPUT_SUCCESS;
+ }
+ 
+ /*
+@@ -1332,10 +1377,6 @@ static bool init_connect(struct rtmp_stream *stream)
+ 	int64_t drop_p;
+ 	int64_t drop_b;
+ 
+-	if (stopping(stream)) {
+-		pthread_join(stream->send_thread, NULL);
+-	}
+-
+ 	free_packets(stream);
+ 
+ 	service = obs_output_get_service(stream->output);
+@@ -1496,17 +1537,10 @@ static bool init_connect(struct rtmp_stream *stream)
+ 	return true;
+ }
+ 
+-static void *connect_thread(void *data)
++static int connect_stream(struct rtmp_stream *stream)
+ {
+-	struct rtmp_stream *stream = data;
+-	int ret;
+-
+-	os_set_thread_name("rtmp-stream: connect_thread");
+-
+-	if (!init_connect(stream)) {
+-		obs_output_signal_stop(stream->output, OBS_OUTPUT_BAD_PATH);
+-		return NULL;
+-	}
++	if (!init_connect(stream))
++		return OBS_OUTPUT_BAD_PATH;
+ 
+ 	// HDR streaming disabled for AV1
+ 	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
+@@ -1517,23 +1551,36 @@ static void *connect_thread(void *data)
+ 			const struct video_output_info *info = video_output_get_info(video);
+ 
+ 			if (info->colorspace == VIDEO_CS_2100_HLG || info->colorspace == VIDEO_CS_2100_PQ) {
+-				obs_output_signal_stop(stream->output, OBS_OUTPUT_HDR_DISABLED);
+-				return NULL;
++				return OBS_OUTPUT_HDR_DISABLED;
+ 			}
+ 		}
+ 	}
+ 
+-	ret = try_connect(stream);
++	return try_connect(stream);
++}
+ 
+-	if (ret != OBS_OUTPUT_SUCCESS) {
+-		obs_output_signal_stop(stream->output, ret);
+-		info("Connection to %s failed: %d", stream->path.array, ret);
++static void *connect_thread(void *data)
++{
++	struct rtmp_stream *stream = data;
++	os_set_thread_name("rtmp-stream: connect_thread");
++	int ret = connect_stream(stream);
++
++	/* Stop and activation have a single commit point. A late DNS result or
++	 * successful handshake cannot resurrect a cancelled output. */
++	pthread_mutex_lock(&stream->connect_mutex);
++	stream->rtmp.m_sb.socket_changed = NULL;
++	stream->handshake_socket = (SOCKET)-1;
++	if (!stream->cancelled && ret == OBS_OUTPUT_SUCCESS)
++		ret = init_send(stream);
++	if (stream->cancelled || ret != OBS_OUTPUT_SUCCESS) {
++		pthread_mutex_unlock(&stream->connect_mutex);
++		if (RTMP_IsConnected(&stream->rtmp))
++			RTMP_Close(&stream->rtmp);
++		pthread_mutex_lock(&stream->connect_mutex);
++		obs_output_signal_stop(stream->output, stream->cancelled ? OBS_OUTPUT_SUCCESS : ret);
+ 	}
+-
+-	if (!stopping(stream))
+-		pthread_detach(stream->connect_thread);
+-
+-	os_atomic_set_bool(&stream->connecting, false);
++	stream->connecting = false;
++	pthread_mutex_unlock(&stream->connect_mutex);
+ 	return NULL;
+ }
+ 
+@@ -1543,11 +1590,16 @@ static bool rtmp_stream_start(void *data)
+ 
+ 	if (!obs_output_can_begin_data_capture(stream->output, 0))
+ 		return false;
++	join_workers(stream);
+ 	if (!obs_output_initialize_encoders(stream->output, 0))
+ 		return false;
+ 
+-	os_atomic_set_bool(&stream->connecting, true);
+-	return pthread_create(&stream->connect_thread, NULL, connect_thread, stream) == 0;
++	pthread_mutex_lock(&stream->connect_mutex);
++	stream->cancelled = false;
++	stream->connect_joinable = pthread_create(&stream->connect_thread, NULL, connect_thread, stream) == 0;
++	stream->connecting = stream->connect_joinable;
++	pthread_mutex_unlock(&stream->connect_mutex);
++	return stream->connect_joinable;
+ }
+ 
+ static inline bool add_packet(struct rtmp_stream *stream, struct encoder_packet *packet)
+diff --git a/plugins/obs-outputs/rtmp-stream.h b/plugins/obs-outputs/rtmp-stream.h
+index 3508a45..64b24f3 100644
+--- a/plugins/obs-outputs/rtmp-stream.h
++++ b/plugins/obs-outputs/rtmp-stream.h
+@@ -67,7 +67,12 @@ struct rtmp_stream {
+ 	bool got_first_packet;
+ 	int64_t start_dts_offset;
+ 
+-	volatile bool connecting;
++	pthread_mutex_t connect_mutex;
++	SOCKET handshake_socket;
++	bool connecting;
++	bool cancelled;
++	bool connect_joinable;
++	bool send_joinable;
+ 	pthread_t connect_thread;
+ 
+ 	volatile bool active;
+diff --git a/plugins/win-capture/CMakeLists.txt b/plugins/win-capture/CMakeLists.txt
+index 2214917..557e97d 100644
+--- a/plugins/win-capture/CMakeLists.txt
++++ b/plugins/win-capture/CMakeLists.txt
+@@ -41,7 +41,6 @@ target_sources(
+     dc-capture.c
+     dc-capture.h
+     duplicator-monitor-capture.c
+-    game-capture-file-init.c
+     game-capture.c
+     load-graphics-offsets.c
+     monitor-capture.c
+diff --git a/plugins/win-capture/plugin-main.c b/plugins/win-capture/plugin-main.c
+index 98a38ef..4691e30 100644
+--- a/plugins/win-capture/plugin-main.c
++++ b/plugins/win-capture/plugin-main.c
+@@ -28,7 +28,9 @@ extern struct obs_source_info window_capture_info;
+ extern struct obs_source_info game_capture_info;
+ 
+ static HANDLE init_hooks_thread = NULL;
++#ifdef ENABLE_COMPAT_UPDATES
+ static update_info_t *update_info = NULL;
++#endif
+ 
+ extern bool cached_versions_match(void);
+ extern bool load_cached_graphics_offsets(bool is32bit, const char *config_path);
+@@ -75,6 +77,7 @@ void wait_for_hook_initialization(void)
+ 	}
+ }
+ 
++#ifdef ENABLE_COMPAT_UPDATES
+ static bool confirm_compat_file(void *param, struct file_download_data *file)
+ {
+ 	if (astrcmpi(file->name, "compatibility.json") == 0) {
+@@ -95,8 +98,14 @@ static bool confirm_compat_file(void *param, struct file_download_data *file)
+ 	UNUSED_PARAMETER(param);
+ 	return true;
+ }
++#endif
+ 
+-void init_hook_files(void);
++// Use only the bundled module resources. Never replace standalone OBS files
++// in ProgramData or register a system-wide or per-user Vulkan layer.
++char *get_hook_path(bool b64)
++{
++	return obs_module_file(b64 ? "graphics-hook64.dll" : "graphics-hook32.dll");
++}
+ 
+ bool graphics_uses_d3d11 = false;
+ bool wgc_supported = false;
+@@ -105,26 +114,32 @@ bool obs_module_load(void)
+ {
+ 	struct win_version_info ver;
+ 	bool win8_or_above = false;
+-	char *local_dir;
+ 	char *config_dir;
+ 
++#ifdef ENABLE_COMPAT_UPDATES
++	char *local_dir;
+ 	char update_url[128];
+ 	snprintf(update_url, sizeof(update_url), "%s/v%d", COMPAT_URL, COMPAT_FORMAT_VERSION);
++	local_dir = obs_module_file(NULL);
++#endif
+ 
+ 	struct win_version_info win1903 = {.major = 10, .minor = 0, .build = 18362, .revis = 0};
+ 
+-	local_dir = obs_module_file(NULL);
+ 	config_dir = obs_module_config_path(NULL);
+ 	if (config_dir) {
+ 		os_mkdirs(config_dir);
+ 
++#ifdef ENABLE_COMPAT_UPDATES
+ 		if (local_dir) {
+ 			update_info = update_info_create(WIN_CAPTURE_LOG_STRING, WIN_CAPTURE_VER_STRING, update_url,
+ 							 local_dir, config_dir, confirm_compat_file, NULL);
+ 		}
++#endif
+ 	}
+ 	bfree(config_dir);
++#ifdef ENABLE_COMPAT_UPDATES
+ 	bfree(local_dir);
++#endif
+ 
+ 	get_win_ver(&ver);
+ 
+@@ -146,7 +161,6 @@ bool obs_module_load(void)
+ 
+ 	char *config_path = obs_module_config_path(NULL);
+ 
+-	init_hook_files();
+ 	init_hooks_thread = CreateThread(NULL, 0, init_hooks, config_path, 0, NULL);
+ 	obs_register_source(&game_capture_info);
+ 
+@@ -156,6 +170,8 @@ bool obs_module_load(void)
+ void obs_module_unload(void)
+ {
+ 	wait_for_hook_initialization();
++#ifdef ENABLE_COMPAT_UPDATES
+ 	update_info_destroy(update_info);
++#endif
+ 	compat_json_free();
+ }
+diff --git a/shared/media-playback/media-playback/decode.c b/shared/media-playback/media-playback/decode.c
+index fea698a..f3c8fc5 100644
+--- a/shared/media-playback/media-playback/decode.c
++++ b/shared/media-playback/media-playback/decode.c
+@@ -89,6 +89,14 @@ static int mp_open_codec(struct mp_decode *d, bool hw)
+ 	    c->codec_id != AV_CODEC_ID_JPEG2000 && c->codec_id != AV_CODEC_ID_MPEG4 && c->codec_id != AV_CODEC_ID_WEBP)
+ 		c->thread_count = 0;
+ 
++#if defined(__APPLE__) && defined(__arm64__)
++	/* VideoToolbox processes H.264 off-CPU. Frame threads would each hold
++	 * another decoded surface. Leave software and other formats on auto. */
++	if (d->hw && d->hw_format == AV_PIX_FMT_VIDEOTOOLBOX && c->codec_id == AV_CODEC_ID_H264 &&
++	    c->pix_fmt == AV_PIX_FMT_YUV420P)
++		c->thread_count = 1;
++#endif
++
+ 	ret = avcodec_open2(c, d->codec, NULL);
+ 	if (ret < 0)
+ 		goto fail;
+@@ -306,6 +314,18 @@ static int decode_packet(struct mp_decode *d, int *got_frame)
+ 
+ 		av_frame_unref(d->sw_frame);
+ 
++#if defined(__APPLE__) && defined(__arm64__)
++		/* VideoToolbox maps and copies the very same planes in transfer_data_from.
++		 * Keep its read-only map alive until the next av_frame_unref instead.
++		 * libobs takes its own copy synchronously during the video callback. */
++		if (d->hw_format == AV_PIX_FMT_VIDEOTOOLBOX && d->hw_frame->hw_frames_ctx) {
++			if (!av_hwframe_map(d->sw_frame, d->hw_frame, AV_HWFRAME_MAP_READ)) {
++				d->frame = d->sw_frame;
++				return ret;
++			}
++			av_frame_unref(d->sw_frame);
++		}
++#endif
+ 		int err = av_hwframe_transfer_data(d->sw_frame, d->hw_frame, 0);
+ 		if (err == 0) {
+ 			err = av_frame_copy_props(d->sw_frame, d->hw_frame);
